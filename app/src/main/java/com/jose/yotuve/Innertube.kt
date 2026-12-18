@@ -113,53 +113,75 @@ object Innertube {
         )
     }
 
-    // ---------- Enlaces directos con el cliente android_vr (el mismo que usa yt-dlp, sin JavaScript)
-    private data class Vr(val version: String, val ua: String, val make: String, val model: String,
-                          val sdk: Int, val osVersion: String)
+    // ---------- Enlaces directos (sin Python) con clientes de YouTube que no necesitan JavaScript ni sesión
+    private data class Cli(val name: String, val id: Int, val version: String, val ua: String, val make: String,
+                           val model: String, val sdk: Int?, val os: String, val osVersion: String)
 
-    /**
-     * Datos del cliente android_vr. Se leen del propio yt-dlp instalado en la app (así, cuando yt-dlp se
-     * actualiza porque YouTube cambia algo, esto también); si no se puede, valores conocidos.
-     */
-    private val vr: Vr by lazy {
-        val def = Vr("1.65.10", "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; " +
-            "eureka-user Build/SQ3A.220605.009.A1) gzip", "Oculus", "Quest 3", 32, "12L")
+    /** Texto de _base.py del yt-dlp instalado (null si no se puede leer). */
+    private val ytdlpBase: String? by lazy {
         runCatching {
             val zip = java.util.zip.ZipFile(java.io.File(App.instance.noBackupFilesDir, "youtubedl-android/yt-dlp/yt-dlp"))
-            val src = zip.use { z ->
-                z.getEntry("yt_dlp/extractor/youtube/_base.py")?.let { e -> z.getInputStream(e).bufferedReader().readText() }
-            } ?: return@runCatching def
-            val i = src.indexOf("'android_vr': {").takeIf { it >= 0 } ?: return@runCatching def
-            val block = src.substring(i, minOf(src.length, i + 1500))
-            fun g(k: String) = Regex("""'$k':\s*'([^']+)'""").find(block)?.groupValues?.get(1)
-            Vr(g("clientVersion") ?: def.version, g("userAgent") ?: def.ua, g("deviceMake") ?: def.make,
-                g("deviceModel") ?: def.model,
-                Regex("""'androidSdkVersion':\s*(\d+)""").find(block)?.groupValues?.get(1)?.toIntOrNull() ?: def.sdk,
-                g("osVersion") ?: def.osVersion)
-        }.getOrDefault(def)
+            zip.use { z -> z.getEntry("yt_dlp/extractor/youtube/_base.py")?.let { e -> z.getInputStream(e).bufferedReader().readText() } }
+        }.getOrNull()
     }
 
-    /** Lee ya la versión del cliente android_vr (abre el fichero de yt-dlp una sola vez, al iniciar). */
-    fun init() { vr }
+    /**
+     * Datos de un cliente, leídos del propio yt-dlp instalado en la app (así, cuando yt-dlp se actualiza porque
+     * YouTube cambia algo, esto también); si no se puede, los valores conocidos [def].
+     */
+    private fun load(key: String, def: Cli): Cli = runCatching {
+        val src = ytdlpBase ?: return@runCatching def
+        val i = src.indexOf("'$key': {").takeIf { it >= 0 } ?: return@runCatching def
+        val block = src.substring(i, minOf(src.length, i + 1500))
+        fun g(k: String) = Regex("""'$k':\s*'([^']+)'""").find(block)?.groupValues?.get(1)
+        Cli(def.name, def.id, g("clientVersion") ?: def.version, g("userAgent") ?: def.ua, g("deviceMake") ?: def.make,
+            g("deviceModel") ?: def.model,
+            if (def.sdk == null) null else Regex("""'androidSdkVersion':\s*(\d+)""").find(block)?.groupValues?.get(1)?.toIntOrNull() ?: def.sdk,
+            g("osName") ?: def.os, g("osVersion") ?: def.osVersion)
+    }.getOrDefault(def)
+
+    private val vr: Cli by lazy {
+        load("android_vr", Cli("ANDROID_VR", 28, "1.65.10", "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; " +
+            "Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip", "Oculus", "Quest 3", 32, "Android", "12L"))
+    }
+    // visionOS: cliente por defecto de yt-dlp sin JavaScript; da enlaces sin sesión cuando android_vr pide login
+    private val vision: Cli by lazy {
+        load("visionos", Cli("VISIONOS", 101, "1.02", "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 " +
+            "(KHTML, like Gecko) Version/26.0 Safari/605.1.15", "Apple", "RealityDevice17,1", null, "visionOS", "26.5.23O471"))
+    }
+
+    /** Lee ya los datos de los clientes (abre el fichero de yt-dlp una sola vez, al iniciar). */
+    fun init() { vr; vision }
 
     /** Motivo por el que falló el último intento directo (para el medidor del menú). */
     @Volatile var why = ""
+    /** Cliente que dio los enlaces la última vez (para el medidor del menú). */
+    @Volatile var client = ""
 
     /**
      * Enlaces para reproducir pedidos directamente a YouTube (una petición HTTP, sin Python).
-     * Devuelve null si YouTube no da enlaces directos para ese vídeo (entonces se usa yt-dlp).
+     * Orden fijo: android_vr y, si pide sesión, visionOS. null si ninguno da enlaces (entonces se usa yt-dlp).
      */
-    suspend fun streams(v: Video, maxHeight: Int): Streams? = withContext(Dispatchers.IO) {
-        val c = vr
-        val body = JSONObject().put("context", JSONObject().put("client", JSONObject()
-            .put("clientName", "ANDROID_VR").put("clientVersion", c.version)
-            .put("deviceMake", c.make).put("deviceModel", c.model).put("androidSdkVersion", c.sdk)
-            .put("userAgent", c.ua).put("osName", "Android").put("osVersion", c.osVersion)
-            .put("hl", lang()).put("gl", country())))
+    suspend fun streams(v: Video, maxHeight: Int): Streams? {
+        streamsWith(vr, v, maxHeight)?.let { client = "vr"; return it }
+        val first = why
+        streamsWith(vision, v, maxHeight)?.let { client = "visionOS"; return it }
+        why = "vr: $first · visionOS: $why"
+        return null
+    }
+
+    private suspend fun streamsWith(c: Cli, v: Video, maxHeight: Int): Streams? = withContext(Dispatchers.IO) {
+        why = ""
+        val cl = JSONObject().put("clientName", c.name).put("clientVersion", c.version)
+            .put("deviceMake", c.make).put("deviceModel", c.model)
+            .put("userAgent", c.ua).put("osName", c.os).put("osVersion", c.osVersion)
+            .put("hl", lang()).put("gl", country())
+        c.sdk?.let { cl.put("androidSdkVersion", it) }
+        val body = JSONObject().put("context", JSONObject().put("client", cl))
             .put("videoId", v.id).put("contentCheckOk", true).put("racyCheckOk", true)
         val j = JSONObject(try {
             Http.post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", body.toString(), mapOf(
-                "User-Agent" to c.ua, "X-YouTube-Client-Name" to "28", "X-YouTube-Client-Version" to c.version,
+                "User-Agent" to c.ua, "X-YouTube-Client-Name" to c.id.toString(), "X-YouTube-Client-Version" to c.version,
                 "Origin" to "https://www.youtube.com"), readTimeoutMs = 7000)
         } catch (e: kotlinx.coroutines.CancellationException) { throw e
         } catch (e: Exception) { why = e.message?.take(40) ?: e.javaClass.simpleName; return@withContext null })

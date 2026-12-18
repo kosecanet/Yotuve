@@ -451,7 +451,7 @@ object Repo {
             catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Innertube.why = e.javaClass.simpleName; null }
         else null
         val tDirect = System.currentTimeMillis() - t0
-        var how = if (direct != null) "directo ${fmtSec(tDirect)}" else "directo falló (${Innertube.why.ifBlank { "?" }}, ${fmtSec(tDirect)})"
+        var how = if (direct != null) "directo ${Innertube.client} ${fmtSec(tDirect)}" else "directo falló (${Innertube.why.ifBlank { "?" }}, ${fmtSec(tDirect)})"
         val st = direct ?: run {
             waitReady()
             val t1 = System.currentTimeMillis()

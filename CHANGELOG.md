@@ -2,6 +2,13 @@
 
 La sección de arriba es la de la próxima versión: se usa como notas al publicar.
 
+## 18/12/2026 · Enlaces directos también con visionOS
+
+- Si android_vr pide sesión para un vídeo (por ejemplo, infantiles), la app prueba enseguida el cliente visionOS,
+  que es el que usa yt-dlp sin JavaScript, también por petición directa. Así se evita arrancar yt-dlp (~4 s).
+  Orden fijo en todos los vídeos: android_vr → visionOS → yt-dlp solo si ninguno da enlaces.
+- El medidor del menú ⋮ indica qué cliente dio los enlaces.
+
 ## 18/12/2026 · Recomendaciones solo con lo visto y lo buscado
 
 - El inicio solo usa los vídeos que has visto de verdad (30 s o más) y las búsquedas que has hecho tú. Tocar un
