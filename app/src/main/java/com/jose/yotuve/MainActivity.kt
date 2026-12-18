@@ -298,6 +298,7 @@ class MainVM : ViewModel() {
         if (q.isBlank()) return
         push()
         if (fromUser) query = q
+        if (fromUser) Searches.add(q)   // las búsquedas que haces tú guían el inicio
         lastQuery = q; canLoadMore = true; channelOpen = false
         if (current != null) { minimized = true; fullscreen = false }   // sigue sonando en la miniventana
         searching = false; suggestions = emptyList(); searchFromVideo = false

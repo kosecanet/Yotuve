@@ -30,6 +30,29 @@ object WatchTime {
     private fun prefs() = App.instance.getSharedPreferences("tiempo_visto", Context.MODE_PRIVATE)
     fun add(id: String, seconds: Int) { prefs().edit().putInt(id, get(id) + seconds).apply() }
     fun get(id: String): Int = prefs().getInt(id, 0)
+
+    /** Segundos que de verdad has visto de un vídeo (si no hay medida, hasta donde lo dejaste). */
+    fun seconds(id: String): Int = get(id).takeIf { it > 0 } ?: (Positions.get(id) / 1000).toInt()
+
+    /** Mínimo para que un vídeo cuente como "visto" en las recomendaciones (tocarlo y salir no cuenta). */
+    const val MIN_SECONDS = 30
+}
+
+/** Búsquedas que has hecho tú (últimas 20, sin repetir): también guían las recomendaciones. */
+object Searches {
+    private fun prefs() = App.instance.getSharedPreferences("busquedas", Context.MODE_PRIVATE)
+
+    fun list(n: Int = 20): List<String> = runCatching {
+        val arr = JSONArray(prefs().getString("q", "[]"))
+        List(arr.length()) { arr.getString(it) }.take(n)
+    }.getOrDefault(emptyList())
+
+    fun add(q: String) {
+        val t = q.trim().take(80)
+        if (t.length < 3) return
+        val all = (listOf(t) + list().filter { !it.equals(t, ignoreCase = true) }).take(20)
+        prefs().edit().putString("q", JSONArray(all).toString()).apply()
+    }
 }
 
 /** Punto de reproducción de cada vídeo, para continuar donde lo dejaste. */

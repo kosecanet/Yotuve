@@ -26,7 +26,8 @@ object Innertube {
     /** Filtro de YouTube "subidos este mes". */
     const val THIS_MONTH = "EgIIBA%3D%3D"
 
-    suspend fun search(q: String, next: Boolean = false, params: String? = null): List<Video> = withContext(Dispatchers.IO) {
+    suspend fun search(q: String, next: Boolean = false, params: String? = null,
+                       track: Boolean = true): List<Video> = withContext(Dispatchers.IO) {
         val body = JSONObject().put("context", JSONObject().put("client", JSONObject()
             .put("clientName", "WEB").put("clientVersion", VERSION).put("hl", lang()).put("gl", country())))
         if (next) {
@@ -46,7 +47,7 @@ object Innertube {
                 "continuationCommand" -> if (token == null) token = obj.optString("token").ifBlank { null }
             }
         }
-        synchronized(conts) { conts[q] = token }
+        if (track) synchronized(conts) { conts[q] = token }   // track=false: no pisa la paginación de la búsqueda del usuario
         out.distinctBy { it.id }
     }
 

@@ -351,26 +351,33 @@ object Repo {
      * y con como mucho 2 vídeos por canal.
      */
     suspend fun home(history: List<Video>): List<Video> = kotlinx.coroutines.coroutineScope {
-        if (history.isEmpty())
-            return@coroutineScope diversify(rankFresh(runCatching { Innertube.search("tendencias", params = Innertube.THIS_WEEK) }
-                .getOrDefault(emptyList()).ifEmpty { search("tendencias", 15) }), max = 2).take(10)
         val h = history.take(50)
-        fun watched(v: Video) = WatchTime.get(v.id).takeIf { it > 0 } ?: (Positions.get(v.id) / 1000).toInt()
-        val top = h.sortedByDescending(::watched).take(5)
+        // Solo cuenta lo que has VISTO de verdad (≥ 30 s) y lo que has BUSCADO tú. Tocar un vídeo y salir,
+        // o los vídeos precargados, no entran en el cálculo (pero sí en "ya visto" para no repetirlos).
+        val liked = h.filter { WatchTime.seconds(it.id) >= WatchTime.MIN_SECONDS }
+            .sortedByDescending { WatchTime.seconds(it.id) }.take(5)
+        val searches = Searches.list(3)
+        if (liked.isEmpty() && searches.isEmpty())
+            return@coroutineScope diversify(rankFresh(runCatching { Innertube.search("tendencias", params = Innertube.THIS_WEEK, track = false) }
+                .getOrDefault(emptyList()).ifEmpty { search("tendencias", 15) }), max = 2).take(10)
         val seen = h.map { it.id }.toSet()
         val now = System.currentTimeMillis() / 1000
         fun score(v: Video, i: Int): Double {
             val days = v.timestamp?.let { ((now - it) / 86400.0).coerceAtLeast(0.0) } ?: 60.0
             return kotlin.math.ln((v.views ?: 10_000L).toDouble() + 1) * 0.7 - days / 20.0 - i * 0.25
         }
-        val lists = top.map { v ->
-            async {
-                runCatching { Innertube.related(v.id) }.getOrDefault(emptyList())
-                    .filter { it.id !in seen && (it.views == null || it.views >= 20_000) && (it.duration ?: 999) > 60 }
-                    .withIndex().sortedByDescending { (i, x) -> score(x, i) }.map { it.value }
-            }
-        }.map { it.await() }
-        // 2 de cada uno de los 5 (por orden de minutos vistos), sin repetir y máx. 2 por canal
+        fun good(l: List<Video>) = l.filter { it.id !in seen && (it.views == null || it.views >= 20_000) && (it.duration ?: 999) > 60 }
+            .withIndex().sortedByDescending { (i, x) -> score(x, i) }.map { it.value }
+        // Fuentes: tus vídeos más vistos (por minutos) y tus búsquedas, alternados
+        val sources = ArrayList<kotlinx.coroutines.Deferred<List<Video>>>()
+        for (i in 0 until maxOf(liked.size, searches.size)) {
+            liked.getOrNull(i)?.let { v -> sources += async { good(runCatching { Innertube.related(v.id) }.getOrDefault(emptyList())) } }
+            searches.getOrNull(i)?.let { q -> sources += async {
+                good(runCatching { Innertube.search(q, params = Innertube.THIS_MONTH, track = false) }.getOrDefault(emptyList())) } }
+        }
+        val lists = sources.map { it.await() }
+        val top = liked
+        // 2 de cada fuente, sin repetir y máx. 2 por canal
         val out = LinkedHashMap<String, Video>(); val perChannel = HashMap<String, Int>()
         fun tryAdd(x: Video): Boolean {
             if (x.id in out) return false
@@ -385,14 +392,17 @@ object Repo {
         if (feed.size >= 6) return@coroutineScope feed
         // Respaldo (si YouTube no respondió): el método anterior con yt-dlp
         val urls = top.take(3).map { mix(it.id) }
+        if (urls.isEmpty()) return@coroutineScope search("tendencias", 10)
         diversify(rankFresh(interleave(fetch(urls, 8)).filter { it.id !in seen }), max = 2, min = 10).take(10)
             .ifEmpty { search("tendencias", 10) }
     }
 
     /** 10 Shorts relacionados con lo que ves (temas y canales del historial), de hasta 3 minutos. */
     suspend fun shorts(history: List<Video>): List<Video> {
-        val topics = history.take(8).shuffled().take(2).map(::keywords).filter { it.isNotBlank() }
-        val channel = history.map { it.channel }.filter { it.isNotBlank() }.distinct().take(3).shuffled().firstOrNull()
+        val watched = history.filter { WatchTime.seconds(it.id) >= WatchTime.MIN_SECONDS }   // solo lo visto de verdad
+        val topics = (watched.take(8).shuffled().take(2).map(::keywords) + Searches.list(3).shuffled().take(1))
+            .filter { it.isNotBlank() }
+        val channel = watched.map { it.channel }.filter { it.isNotBlank() }.distinct().take(3).shuffled().firstOrNull()
         val urls = topics.map { "ytsearch8:$it #shorts" } + listOfNotNull(channel?.let { "ytsearch6:$it #shorts" })
         var list = if (urls.isEmpty()) emptyList()
             else diversify(rankFresh(interleave(fetch(urls, 8)).filter { (it.duration ?: 999) <= 180 }), max = 2, min = 10)

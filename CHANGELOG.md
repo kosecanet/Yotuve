@@ -2,6 +2,13 @@
 
 La sección de arriba es la de la próxima versión: se usa como notas al publicar.
 
+## 18/12/2026 · Recomendaciones solo con lo visto y lo buscado
+
+- El inicio solo usa los vídeos que has visto de verdad (30 s o más) y las búsquedas que has hecho tú. Tocar un
+  vídeo y salir, o los vídeos precargados, ya no cuentan (sí se excluyen para no repetirlos).
+- Las búsquedas (las últimas 3) también dan propuestas del inicio: vídeos populares de este mes sobre eso.
+- Los Shorts del inicio siguen la misma regla.
+
 ## 18/12/2026 · Los vídeos arrancan antes tras buscar
 
 - Una única conexión compartida con YouTube (HTTP/2, ya abierta al iniciar la app): buscar, pedir los enlaces
