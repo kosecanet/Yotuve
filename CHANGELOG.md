@@ -9,9 +9,6 @@ La sección de arriba es la de la próxima versión: se usa como notas al public
 
 ## 18/12/2026 · Vuelve el salto del modo rápido de yt-dlp
 
-- Prueba: cuando YouTube pide sesión, yt-dlp va directo a los clientes web con JavaScript (el que acaba
-  funcionando), sin el intento previo con los clientes por defecto ni los manifiestos HLS/DASH. Si falla, vuelve
-  al modo completo de siempre. El medidor del menú ⋮ muestra el tiempo de cada paso.
 - Probado visionOS como segundo cliente directo: YouTube también pide sesión para esos vídeos, así que se quita.
 - Corregido: el salto del modo rápido de yt-dlp (cuando YouTube pide sesión) dejó de activarse por un cambio mío
   en el mensaje de error y volvía a perder 3 s.

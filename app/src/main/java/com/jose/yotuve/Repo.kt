@@ -461,16 +461,8 @@ object Repo {
             val fast = if (vrRefused) null else try { extract(v, maxHeight, fast = true) }
                 catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (_: Exception) { null }
-            if (vrRefused) {
-                val altRes = try { extract(v, maxHeight, fast = false, alt = true) }
-                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                    catch (_: Exception) { null }
-                how += " → yt-dlp web+JS ${fmtSec(System.currentTimeMillis() - t1)}" + if (altRes == null) " falló" else ""
-                (altRes ?: extract(v, maxHeight, fast = false).also { how += " → completo ${fmtSec(System.currentTimeMillis() - t1)}" }).first
-            } else {
-                how += " → yt-dlp rápido ${fmtSec(System.currentTimeMillis() - t1)}" + if (fast == null) " falló" else ""
-                (fast ?: extract(v, maxHeight, fast = false).also { how += " ${fmtSec(System.currentTimeMillis() - t1)}" }).first
-            }
+            how += if (vrRefused) " → yt-dlp completo" else " → yt-dlp rápido ${fmtSec(System.currentTimeMillis() - t1)}" + if (fast == null) " falló" else ""
+            (fast ?: extract(v, maxHeight, fast = false).also { how += " ${fmtSec(System.currentTimeMillis() - t1)}" }).first
         }
         synchronized(streamsCache) { streamsCache[v.id] = System.currentTimeMillis() to st }
         Diag.links = "enlaces: $how"
@@ -540,7 +532,7 @@ object Repo {
         )
     }
 
-    private suspend fun extract(v: Video, maxHeight: Int, fast: Boolean, alt: Boolean = false): Pair<Streams, Details> {
+    private suspend fun extract(v: Video, maxHeight: Int, fast: Boolean): Pair<Streams, Details> {
         val req = YoutubeDLRequest(v.url).apply {
             addOption("-J")
             // H.264 (avc1) primero: todos los móviles lo decodifican por hardware. AV1/VP9 en muchos
@@ -548,11 +540,9 @@ object Repo {
             addOption("-f", "bv*[height<=$maxHeight][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=$maxHeight][ext=mp4]+ba[ext=m4a]/b[height<=$maxHeight]/b")
             addOption("--no-playlist")
         }
-        // alt: directo a los clientes web con JavaScript (el que acaba funcionando cuando YouTube pide sesión),
-        // sin el intento previo con los clientes por defecto ni los manifiestos HLS/DASH
         val yt = if (fast) "player_client=android_vr;player_skip=webpage,configs;skip=translated_subs,hls,dash"
-            else if (alt) "skip=translated_subs,hls,dash" else "skip=translated_subs"
-        val j = JSONObject(exec(req, yt = yt, timeoutMs = if (fast) 25_000 else 45_000, altClient = alt).out)
+            else "skip=translated_subs"
+        val j = JSONObject(exec(req, yt = yt, timeoutMs = if (fast) 25_000 else 45_000).out)
         val rf = j.optJSONArray("requested_formats")
         // Todas las calidades H.264 de solo vídeo (144p…1080p) para adaptar la calidad al tamaño
         val all = j.optJSONArray("formats")
