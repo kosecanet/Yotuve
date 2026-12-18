@@ -120,8 +120,10 @@ object Innertube {
     /** Texto de _base.py del yt-dlp instalado (null si no se puede leer). */
     private val ytdlpBase: String? by lazy {
         runCatching {
-            val zip = java.util.zip.ZipFile(java.io.File(App.instance.noBackupFilesDir, "youtubedl-android/yt-dlp/yt-dlp"))
-            zip.use { z -> z.getEntry("yt_dlp/extractor/youtube/_base.py")?.let { e -> z.getInputStream(e).bufferedReader().readText() } }
+            val root = YtdlpDir.unpackedRoot()
+            if (root != null) java.io.File(root, "yt_dlp/extractor/youtube/_base.py").takeIf { it.isFile }?.readText()
+            else java.util.zip.ZipFile(java.io.File(App.instance.noBackupFilesDir, "youtubedl-android/yt-dlp/yt-dlp")).use { z ->
+                z.getEntry("yt_dlp/extractor/youtube/_base.py")?.let { e -> z.getInputStream(e).bufferedReader().readText() } }
         }.getOrNull()
     }
 

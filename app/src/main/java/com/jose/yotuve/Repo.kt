@@ -109,13 +109,14 @@ object Repo {
             Result.success(YoutubeDL.getInstance().execute(req, pid, cb))
         } catch (e: Exception) {
             val m = e.message ?: ""
-            if ("ZipImportError" in m || "bad local file header" in m || "zipimport" in m) {
+            if ("ZipImportError" in m || "bad local file header" in m || "zipimport" in m ||
+                "can't find '__main__'" in m || "No module named 'yt_dlp'" in m) {
                 // Fichero de yt-dlp dañado: reinstalar el incluido en la app y reintentar
                 val ctx = App.instance
                 File(ctx.noBackupFilesDir, "youtubedl-android/yt-dlp").deleteRecursively()
                 File(ctx.applicationInfo.dataDir, "shared_prefs").listFiles()
                     ?.filter { it.name.contains("youtubedl", true) }?.forEach { it.delete() }
-                YoutubeDL.getInstance().init(ctx)
+                YoutubeDL.getInstance().init_ytdlp(ctx, File(ctx.noBackupFilesDir, "youtubedl-android/yt-dlp"))   // deja el .zip original
                 App.setStatus("yt-dlp reparado")
                 runCatching { YoutubeDL.getInstance().execute(req, pid, cb) }
             } else Result.failure(e)

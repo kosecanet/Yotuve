@@ -2,6 +2,16 @@
 
 La sección de arriba es la de la próxima versión: se usa como notas al publicar.
 
+## 18/12/2026 · yt-dlp arranca antes (código compilado guardado)
+
+- yt-dlp venía en un .zip y Python lo recompilaba entero en cada vídeo. Ahora la app lo descomprime en una carpeta
+  y Python guarda el código compilado: las siguientes ejecuciones arrancan bastante antes.
+- Se hace solo: al abrir la app tras instalar esta versión y después de cada actualización de yt-dlp (que sigue
+  comprobándose al iniciar, como mucho cada 12 h). La primera vez tarda unos segundos en segundo plano y alguna
+  búsqueda puede esperar un momento.
+- Si la carpeta no arrancara, la app vuelve al .zip original sin perder nada.
+- Reparación: si yt-dlp queda dañado, se restaura el .zip incluido en la app sin reiniciar.
+
 ## 18/12/2026 · yt-dlp sin manifiestos HLS/DASH
 
 - YouTube ya no da enlaces directos (android_vr pide sesión incluso en videoclips normales), así que los vídeos se
