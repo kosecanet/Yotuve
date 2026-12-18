@@ -141,6 +141,9 @@ object Innertube {
     /** Lee ya la versión del cliente android_vr (abre el fichero de yt-dlp una sola vez, al iniciar). */
     fun init() { vr }
 
+    /** Motivo por el que falló el último intento directo (para el medidor del menú). */
+    @Volatile var why = ""
+
     /**
      * Enlaces para reproducir pedidos directamente a YouTube (una petición HTTP, sin Python).
      * Devuelve null si YouTube no da enlaces directos para ese vídeo (entonces se usa yt-dlp).
@@ -153,15 +156,18 @@ object Innertube {
             .put("userAgent", c.ua).put("osName", "Android").put("osVersion", c.osVersion)
             .put("hl", lang()).put("gl", country())))
             .put("videoId", v.id).put("contentCheckOk", true).put("racyCheckOk", true)
-        val j = JSONObject(runCatching {
+        val j = JSONObject(try {
             Http.post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", body.toString(), mapOf(
                 "User-Agent" to c.ua, "X-YouTube-Client-Name" to "28", "X-YouTube-Client-Version" to c.version,
                 "Origin" to "https://www.youtube.com"), readTimeoutMs = 7000)
-        }.getOrNull() ?: return@withContext null)
-        if (j.optJSONObject("playabilityStatus")?.optString("status") != "OK") return@withContext null
-        val sd = j.optJSONObject("streamingData") ?: return@withContext null
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e
+        } catch (e: Exception) { why = e.message?.take(40) ?: e.javaClass.simpleName; return@withContext null })
+        val ps = j.optJSONObject("playabilityStatus")?.optString("status")
+        if (ps != "OK") { why = "estado $ps"; return@withContext null }
+        val sd = j.optJSONObject("streamingData") ?: run { why = "sin streamingData"; return@withContext null }
         fun list(a: JSONArray?) = (0 until (a?.length() ?: 0)).map { a!!.getJSONObject(it) }.filter { it.has("url") }
         val adaptive = list(sd.optJSONArray("adaptiveFormats"))
+        if (adaptive.isEmpty()) why = "formatos sin url"
         val videos = adaptive.filter { "avc1" in it.optString("mimeType") && it.optInt("height") in 144..maxHeight }
             .groupBy { it.optInt("height") }
             .map { (h, l) -> VFormat(h, l.maxBy { it.optLong("bitrate") }.getString("url")) }

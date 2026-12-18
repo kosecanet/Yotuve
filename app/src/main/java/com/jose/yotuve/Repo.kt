@@ -435,17 +435,24 @@ object Repo {
         synchronized(infoCache) { infoCache[v.id] }?.let { (t, r) ->
             if (System.currentTimeMillis() - t < 3 * 3600_000L) { Diag.links = "enlaces: ya listos"; return@withContext r.first }
         }
+        Innertube.why = ""
         val direct = if (synchronized(noDirect) { v.id !in noDirect })
             try { Innertube.streams(v, maxHeight) }
-            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Innertube.why = e.javaClass.simpleName; null }
         else null
+        val tDirect = System.currentTimeMillis() - t0
+        var how = if (direct != null) "directo ${fmtSec(tDirect)}" else "directo falló (${Innertube.why.ifBlank { "?" }}, ${fmtSec(tDirect)})"
         val st = direct ?: run {
             waitReady()
-            (try { extract(v, maxHeight, fast = true) }
+            val t1 = System.currentTimeMillis()
+            val fast = try { extract(v, maxHeight, fast = true) }
                 catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                catch (_: Exception) { null } ?: extract(v, maxHeight, fast = false)).first
+                catch (_: Exception) { null }
+            how += " → yt-dlp rápido ${fmtSec(System.currentTimeMillis() - t1)}" + if (fast == null) " falló" else ""
+            (fast ?: extract(v, maxHeight, fast = false).also { how += " → completo ${fmtSec(System.currentTimeMillis() - t1)}" }).first
         }
         synchronized(streamsCache) { streamsCache[v.id] = System.currentTimeMillis() to st }
+        Diag.links = "enlaces: $how"
         st
     }
 
