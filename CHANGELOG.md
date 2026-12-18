@@ -2,6 +2,11 @@
 
 La sección de arriba es la de la próxima versión: se usa como notas al publicar.
 
+## 18/12/2026 · yt-dlp sin manifiestos HLS/DASH
+
+- YouTube ya no da enlaces directos (android_vr pide sesión incluso en videoclips normales), así que los vídeos se
+  obtienen con yt-dlp. En ese modo ya no se descargan los manifiestos HLS/DASH, que la app no usa: algo menos de espera.
+
 ## 18/12/2026 · Se deshace la prueba de yt-dlp con JavaScript
 
 - La prueba de ir directo a los clientes web con JavaScript tardó 27 s en un vídeo que con el modo completo de

@@ -541,7 +541,7 @@ object Repo {
             addOption("--no-playlist")
         }
         val yt = if (fast) "player_client=android_vr;player_skip=webpage,configs;skip=translated_subs,hls,dash"
-            else "skip=translated_subs"
+            else "skip=translated_subs,hls,dash"   // solo usamos los enlaces https: sin descargar los manifiestos HLS/DASH
         val j = JSONObject(exec(req, yt = yt, timeoutMs = if (fast) 25_000 else 45_000).out)
         val rf = j.optJSONArray("requested_formats")
         // Todas las calidades H.264 de solo vídeo (144p…1080p) para adaptar la calidad al tamaño
