@@ -2,6 +2,11 @@
 
 La sección de arriba es la de la próxima versión: se usa como notas al publicar.
 
+## 18/12/2026 · Se deshace la prueba de yt-dlp con JavaScript
+
+- La prueba de ir directo a los clientes web con JavaScript tardó 27 s en un vídeo que con el modo completo de
+  siempre tarda unos 4 s: se deshace y vuelve el comportamiento anterior.
+
 ## 18/12/2026 · Vuelve el salto del modo rápido de yt-dlp
 
 - Prueba: cuando YouTube pide sesión, yt-dlp va directo a los clientes web con JavaScript (el que acaba
