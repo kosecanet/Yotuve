@@ -418,10 +418,9 @@ object Repo {
      * Se guarda en memoria 3 h (los enlaces de YouTube caducan a las ~6 h): reabrir un vídeo es instantáneo.
      */
     private val streamsCache = HashMap<String, Pair<Long, Streams>>()
-    @Volatile private var directOffUntil = 0L
-
-    /** Si un enlace directo falla al reproducirse, durante 1 h se usa yt-dlp. */
-    fun noteDirectFailure() { directOffUntil = System.currentTimeMillis() + 3600_000L }
+    /** Vídeos cuyo enlace directo falló dos veces seguidas al reproducirse: solo para esos se usa yt-dlp. */
+    private val noDirect = HashSet<String>()
+    fun skipDirectFor(id: String) { synchronized(noDirect) { noDirect += id } }
 
     /**
      * SOLO los enlaces para reproducir, lo más rápido posible (lo primero que se necesita):
@@ -429,13 +428,14 @@ object Repo {
      * 2) si falla, yt-dlp en modo rápido; 3) si falla, yt-dlp completo (y otros clientes).
      */
     suspend fun fastStreams(v: Video, maxHeight: Int = 1080): Streams = withContext(Dispatchers.IO) {
+        val t0 = System.currentTimeMillis()
         synchronized(streamsCache) { streamsCache[v.id] }?.let { (t, st) ->
-            if (System.currentTimeMillis() - t < 3 * 3600_000L) return@withContext st
+            if (System.currentTimeMillis() - t < 3 * 3600_000L) { Diag.links = "enlaces: ya listos"; return@withContext st }
         }
         synchronized(infoCache) { infoCache[v.id] }?.let { (t, r) ->
-            if (System.currentTimeMillis() - t < 3 * 3600_000L) return@withContext r.first
+            if (System.currentTimeMillis() - t < 3 * 3600_000L) { Diag.links = "enlaces: ya listos"; return@withContext r.first }
         }
-        val direct = if (System.currentTimeMillis() > directOffUntil)
+        val direct = if (synchronized(noDirect) { v.id !in noDirect })
             try { Innertube.streams(v, maxHeight) }
             catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
         else null
@@ -452,7 +452,7 @@ object Repo {
     /** Precarga solo los enlaces (una petición pequeña por HTTP); nunca lanza yt-dlp ni descarga vídeo. */
     suspend fun prefetchLinks(v: Video) = withContext(Dispatchers.IO) {
         if (synchronized(streamsCache) { streamsCache[v.id] } != null) return@withContext
-        if (System.currentTimeMillis() < directOffUntil) return@withContext
+        if (synchronized(noDirect) { v.id in noDirect }) return@withContext
         val st = runCatching { Innertube.streams(v, 1080) }.getOrNull() ?: return@withContext
         synchronized(streamsCache) { streamsCache[v.id] = System.currentTimeMillis() to st }
     }
@@ -618,4 +618,13 @@ object Repo {
     /** Extrae el id de un enlace compartido (youtu.be, watch?v=, shorts/). */
     fun idFromLink(text: String): String? =
         Regex("""(?:v=|youtu\.be/|shorts/|embed/)([\w-]{11})""").find(text)?.groupValues?.get(1)
+}
+
+fun fmtSec(ms: Long) = "%.1f s".format(ms / 1000.0)
+
+/** Último tiempo de carga medido, visible en el menú ⋮ para saber dónde se va el tiempo. */
+object Diag {
+    @Volatile var links = ""
+    @Volatile var text = ""
+    @Volatile var t0 = 0L
 }

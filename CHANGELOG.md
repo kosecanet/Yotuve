@@ -9,6 +9,10 @@ La sección de arriba es la de la próxima versión: se usa como notas al public
 - Al abrir un vídeo manda el vídeo: la ficha (descripción, fecha, recomendados) se pide cuando ya está sonando.
 - La ficha pide sus dos partes a la vez en lugar de una detrás de otra.
 - La versión del cliente de YouTube se lee al iniciar, no al primer vídeo.
+- Un fallo de reproducción ya no desactiva el enlace directo durante 1 h para toda la app (eso mandaba todos los
+  vídeos por yt-dlp, de 9 a 12 s). Ahora solo se usa yt-dlp en ese vídeo, tras dos fallos seguidos.
+- Medidor en el menú ⋮: tras abrir un vídeo muestra cómo se obtuvieron los enlaces (directo / yt-dlp), cuánto
+  tardaron y cuándo apareció la imagen.
 - Precarga más ligera: solo los enlaces de los 3 primeros resultados (con wifi) y se corta al abrir un vídeo.
   Ya no se descargan trozos de vídeo por adelantado.
 

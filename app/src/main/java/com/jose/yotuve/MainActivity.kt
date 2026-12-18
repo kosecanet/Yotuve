@@ -362,6 +362,7 @@ class MainVM : ViewModel() {
             if (p.isPlaying) { crossfade = true; fadeVolume(p, 0.15f, 600) } else p.stop()
         }
         current = v; streams = null; error = null; details = null
+        Diag.t0 = System.currentTimeMillis(); Diag.links = ""
         dlProgress = if (dlId == v.id) dlProgress else null
         details = null; showComments = false; channelAvatar = null; related = emptyList()
         if (casting) castLoad(v, Positions.get(v.id))
@@ -424,6 +425,10 @@ class MainVM : ViewModel() {
         p.addListener(object : androidx.media3.common.Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 if (shortsOpen || Music.active) return
+                if (state == androidx.media3.common.Player.STATE_READY && Diag.t0 > 0) {
+                    Diag.text = "Último vídeo: ${Diag.links} · imagen a los ${fmtSec(System.currentTimeMillis() - Diag.t0)}"
+                    Diag.t0 = 0
+                }
                 if (state == androidx.media3.common.Player.STATE_ENDED) onEnded()
                 else if (ended && state != androidx.media3.common.Player.STATE_IDLE) { ended = false; cancelCountdown() }
             }
@@ -495,7 +500,7 @@ class MainVM : ViewModel() {
         PlayerHolder.loadedId = null
         viewModelScope.launch {
             try {
-                if (streams?.ua != null) Repo.noteDirectFailure()   // enlace directo falló: usar yt-dlp
+                if (retries >= 2) Repo.skipDirectFor(v.id)   // dos fallos seguidos con el enlace directo: este vídeo, con yt-dlp
                 val st = Repo.fastStreams(v)
                 if (current?.id != v.id) return@launch
                 error = null; streams = st
@@ -802,6 +807,7 @@ fun TopBar(onSearch: () -> Unit, onHome: () -> Unit, onMusic: () -> Unit = {}) {
                         ctx.startActivity(Intent(Intent.ACTION_VIEW,
                             android.net.Uri.parse("https://github.com/kosecanet/Yotuve/releases/tag/v$vCode")))
                     })
+                if (Diag.text.isNotBlank()) DropdownMenuItem(text = { Text(Diag.text, fontSize = 12.sp) }, enabled = false, onClick = {})
                 DropdownMenuItem(text = { Text("Todas las versiones") }, leadingIcon = { Icon(Icons.Default.History, null) },
                     onClick = {
                         menu = false
