@@ -445,11 +445,14 @@ object Repo {
         val st = direct ?: run {
             waitReady()
             val t1 = System.currentTimeMillis()
-            val fast = try { extract(v, maxHeight, fast = true) }
+            // Si YouTube ya dijo que android_vr no vale para este vídeo (pide sesión), el modo rápido de yt-dlp
+            // usa ese mismo cliente y fallaría igual: se salta y se va directo a la extracción completa.
+            val vrRefused = Innertube.why.startsWith("estado")
+            val fast = if (vrRefused) null else try { extract(v, maxHeight, fast = true) }
                 catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (_: Exception) { null }
-            how += " → yt-dlp rápido ${fmtSec(System.currentTimeMillis() - t1)}" + if (fast == null) " falló" else ""
-            (fast ?: extract(v, maxHeight, fast = false).also { how += " → completo ${fmtSec(System.currentTimeMillis() - t1)}" }).first
+            how += if (vrRefused) " → yt-dlp completo" else " → yt-dlp rápido ${fmtSec(System.currentTimeMillis() - t1)}" + if (fast == null) " falló" else ""
+            (fast ?: extract(v, maxHeight, fast = false).also { how += " ${fmtSec(System.currentTimeMillis() - t1)}" }).first
         }
         synchronized(streamsCache) { streamsCache[v.id] = System.currentTimeMillis() to st }
         Diag.links = "enlaces: $how"
