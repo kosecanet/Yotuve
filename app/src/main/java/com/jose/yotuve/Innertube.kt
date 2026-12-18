@@ -144,14 +144,8 @@ object Innertube {
         load("android_vr", Cli("ANDROID_VR", 28, "1.65.10", "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; " +
             "Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip", "Oculus", "Quest 3", 32, "Android", "12L"))
     }
-    // visionOS: cliente por defecto de yt-dlp sin JavaScript; da enlaces sin sesión cuando android_vr pide login
-    private val vision: Cli by lazy {
-        load("visionos", Cli("VISIONOS", 101, "1.02", "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 " +
-            "(KHTML, like Gecko) Version/26.0 Safari/605.1.15", "Apple", "RealityDevice17,1", null, "visionOS", "26.5.23O471"))
-    }
-
     /** Lee ya los datos de los clientes (abre el fichero de yt-dlp una sola vez, al iniciar). */
-    fun init() { vr; vision }
+    fun init() { vr }
 
     /** Motivo por el que falló el último intento directo (para el medidor del menú). */
     @Volatile var why = ""
@@ -159,16 +153,10 @@ object Innertube {
     @Volatile var client = ""
 
     /**
-     * Enlaces para reproducir pedidos directamente a YouTube (una petición HTTP, sin Python).
-     * Orden fijo: android_vr y, si pide sesión, visionOS. null si ninguno da enlaces (entonces se usa yt-dlp).
+     * Enlaces para reproducir pedidos directamente a YouTube (una petición HTTP, sin Python) con el cliente
+     * android_vr. null si no da enlaces para ese vídeo (entonces se usa yt-dlp).
      */
-    suspend fun streams(v: Video, maxHeight: Int): Streams? {
-        streamsWith(vr, v, maxHeight)?.let { client = "vr"; return it }
-        val first = why
-        streamsWith(vision, v, maxHeight)?.let { client = "visionOS"; return it }
-        why = "vr: $first · visionOS: $why"
-        return null
-    }
+    suspend fun streams(v: Video, maxHeight: Int): Streams? = streamsWith(vr, v, maxHeight)?.also { client = "vr" }
 
     private suspend fun streamsWith(c: Cli, v: Video, maxHeight: Int): Streams? = withContext(Dispatchers.IO) {
         why = ""

@@ -2,12 +2,11 @@
 
 La sección de arriba es la de la próxima versión: se usa como notas al publicar.
 
-## 18/12/2026 · Enlaces directos también con visionOS
+## 18/12/2026 · Vuelve el salto del modo rápido de yt-dlp
 
-- Si android_vr pide sesión para un vídeo (por ejemplo, infantiles), la app prueba enseguida el cliente visionOS,
-  que es el que usa yt-dlp sin JavaScript, también por petición directa. Así se evita arrancar yt-dlp (~4 s).
-  Orden fijo en todos los vídeos: android_vr → visionOS → yt-dlp solo si ninguno da enlaces.
-- El medidor del menú ⋮ indica qué cliente dio los enlaces.
+- Probado visionOS como segundo cliente directo: YouTube también pide sesión para esos vídeos, así que se quita.
+- Corregido: el salto del modo rápido de yt-dlp (cuando YouTube pide sesión) dejó de activarse por un cambio mío
+  en el mensaje de error y volvía a perder 3 s.
 
 ## 18/12/2026 · Recomendaciones solo con lo visto y lo buscado
 
