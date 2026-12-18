@@ -224,19 +224,16 @@ class MainVM : ViewModel() {
         !App.instance.getSystemService(android.net.ConnectivityManager::class.java).isActiveNetworkMetered
     }.getOrDefault(false)
 
+    private var prefetchJob: Job? = null
+
     /**
-     * Precarga en segundo plano (solo con wifi): pide los enlaces a yt-dlp (quedan 3 h en memoria)
-     * y, si [media], guarda en caché los primeros segundos para que empiece al instante.
+     * Precarga en segundo plano (solo con wifi) los enlaces de los primeros resultados: una petición muy
+     * pequeña por vídeo y nada de datos de vídeo. Se corta en cuanto abres un vídeo: manda el vídeo.
      */
-    private suspend fun prefetch(list: List<Video>, media: Boolean) {
+    private fun prefetch(list: List<Video>) {
+        prefetchJob?.cancel()
         if (!unmetered()) return
-        for (v in list) {
-            if (media && current != null) break   // si ya estás viendo un vídeo, no le quitamos velocidad
-            val st = runCatching { Repo.fastStreams(v) }.getOrNull() ?: continue
-            if (media && Positions.get(v.id) == 0L) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                PlayerCache.precache(App.instance, v.id, st, st.videoFor(Quality.target(App.instance, false, false)))
-            }
-        }
+        prefetchJob = viewModelScope.launch { for (v in list) { if (current != null) break; Repo.prefetchLinks(v) } }
     }
 
     fun openShorts(index: Int) {
@@ -308,7 +305,7 @@ class MainVM : ViewModel() {
             loading = true; error = null
             try { results = Repo.search(q) } catch (e: Throwable) { error = e.message }
             loading = false
-            prefetch(results.take(3), media = true)   // precarga: solo los primeros resultados de la búsqueda
+            prefetch(results.take(3))   // solo los enlaces de los 3 primeros resultados
         }
     }
 
@@ -368,6 +365,7 @@ class MainVM : ViewModel() {
         dlProgress = if (dlId == v.id) dlProgress else null
         details = null; showComments = false; channelAvatar = null; related = emptyList()
         if (casting) castLoad(v, Positions.get(v.id))
+        prefetchJob?.cancel()
         playJob?.cancel()
         detailsJob?.cancel()
         // 1º EL VÍDEO: solo los enlaces, nada más; arranca en cuanto los hay
@@ -386,8 +384,10 @@ class MainVM : ViewModel() {
         }
         // 2º INFORMACIÓN (en paralelo, petición ligera) y 3º RECOMENDADOS (cuando el vídeo ya suena)
         detailsJob = viewModelScope.launch {
+            waitPlaying(v.id)   // la ficha espera a que el vídeo esté sonando: no le quita red al arrancar
+            if (current?.id != v.id) return@launch
             val d = runCatching { Innertube.details(v) }.getOrNull()
-                ?: run { waitPlaying(); Repo.detailsFallback(v) }
+                ?: run { waitPlaying(v.id); Repo.detailsFallback(v) }
             if (current?.id != v.id) return@launch
             details = d
             d?.channelUrl?.let { url -> channelAvatar = channelCache[url]?.avatar }
@@ -404,11 +404,11 @@ class MainVM : ViewModel() {
     private var detailsJob: Job? = null
 
     /** Espera (máx. 6 s) a que el vídeo esté sonando, para no quitarle velocidad al arrancar. */
-    private suspend fun waitPlaying() {
+    private suspend fun waitPlaying(id: String? = null) {
         val start = System.currentTimeMillis()
         while (System.currentTimeMillis() - start < 6000) {
             val p = PlayerHolder.current()
-            if (p != null && (p.isPlaying || p.playbackState == androidx.media3.common.Player.STATE_READY)) return
+            if (p != null && (id == null || PlayerHolder.loadedId == id) && (p.isPlaying || p.playbackState == androidx.media3.common.Player.STATE_READY)) return
             kotlinx.coroutines.delay(150)
         }
     }

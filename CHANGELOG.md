@@ -2,6 +2,16 @@
 
 La sección de arriba es la de la próxima versión: se usa como notas al publicar.
 
+## 18/12/2026 · Los vídeos arrancan antes tras buscar
+
+- Una única conexión compartida con YouTube (HTTP/2, ya abierta al iniciar la app): buscar, pedir los enlaces
+  y pedir la ficha del vídeo no repiten el saludo de seguridad cada vez.
+- Al abrir un vídeo manda el vídeo: la ficha (descripción, fecha, recomendados) se pide cuando ya está sonando.
+- La ficha pide sus dos partes a la vez en lugar de una detrás de otra.
+- La versión del cliente de YouTube se lee al iniciar, no al primer vídeo.
+- Precarga más ligera: solo los enlaces de los 3 primeros resultados (con wifi) y se corta al abrir un vídeo.
+  Ya no se descargan trozos de vídeo por adelantado.
+
 ## 17/11/2026 · Inicio por minutos vistos y modo música más compacto
 
 - Inicio: de tus últimos 50 vídeos se cogen los 5 en los que más minutos has pasado y de ellos salen las

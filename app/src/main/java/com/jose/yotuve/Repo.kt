@@ -449,6 +449,14 @@ object Repo {
         st
     }
 
+    /** Precarga solo los enlaces (una petición pequeña por HTTP); nunca lanza yt-dlp ni descarga vídeo. */
+    suspend fun prefetchLinks(v: Video) = withContext(Dispatchers.IO) {
+        if (synchronized(streamsCache) { streamsCache[v.id] } != null) return@withContext
+        if (System.currentTimeMillis() < directOffUntil) return@withContext
+        val st = runCatching { Innertube.streams(v, 1080) }.getOrNull() ?: return@withContext
+        synchronized(streamsCache) { streamsCache[v.id] = System.currentTimeMillis() to st }
+    }
+
     /** Datos del vídeo con yt-dlp (solo si la petición directa de datos falla). */
     suspend fun detailsFallback(v: Video): Details? = withContext(Dispatchers.IO) {
         runCatching { waitReady(); extract(v, 1080, fast = true).second }.getOrNull()

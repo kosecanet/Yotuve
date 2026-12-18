@@ -1,6 +1,7 @@
 package com.jose.yotuve
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -35,19 +36,7 @@ object Innertube {
             body.put("query", q)
             params?.let { body.put("params", java.net.URLDecoder.decode(it, "UTF-8")) }
         }
-        val c = (URL("https://www.youtube.com/youtubei/v1/search?prettyPrint=false").openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"; doOutput = true
-            connectTimeout = 8000; readTimeout = 10000
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130 Safari/537.36")
-            setRequestProperty("X-YouTube-Client-Name", "1")
-            setRequestProperty("X-YouTube-Client-Version", VERSION)
-            setRequestProperty("Accept-Language", "${lang()}-${country()},${lang()};q=0.9")
-            setRequestProperty("Cookie", "SOCS=CAI; CONSENT=YES+cb")
-        }
-        c.outputStream.use { it.write(body.toString().toByteArray()) }
-        if (c.responseCode != 200) error("YouTube respondió ${c.responseCode}")
-        val json = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+        val json = JSONObject(Http.post("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", body.toString(), webHeaders(), readTimeoutMs = 10000))
         val out = ArrayList<Video>()
         var token: String? = null
         walk(json) { key, obj ->
@@ -61,21 +50,14 @@ object Innertube {
         out.distinctBy { it.id }
     }
 
-    private fun post(endpoint: String, body: JSONObject): JSONObject {
-        val c = (URL("https://www.youtube.com/youtubei/v1/$endpoint?prettyPrint=false").openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"; doOutput = true
-            connectTimeout = 6000; readTimeout = 8000
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130 Safari/537.36")
-            setRequestProperty("X-YouTube-Client-Name", "1")
-            setRequestProperty("X-YouTube-Client-Version", VERSION)
-            setRequestProperty("Accept-Language", "${lang()}-${country()},${lang()};q=0.9")
-            setRequestProperty("Cookie", "SOCS=CAI; CONSENT=YES+cb")
-        }
-        c.outputStream.use { it.write(body.toString().toByteArray()) }
-        if (c.responseCode != 200) error("YouTube respondió ${c.responseCode}")
-        return JSONObject(c.inputStream.bufferedReader().use { it.readText() })
-    }
+    private fun webHeaders() = mapOf(
+        "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130 Safari/537.36",
+        "X-YouTube-Client-Name" to "1", "X-YouTube-Client-Version" to VERSION,
+        "Accept-Language" to "${lang()}-${country()},${lang()};q=0.9",
+        "Cookie" to "SOCS=CAI; CONSENT=YES+cb")
+
+    private fun post(endpoint: String, body: JSONObject): JSONObject =
+        JSONObject(Http.post("https://www.youtube.com/youtubei/v1/$endpoint?prettyPrint=false", body.toString(), webHeaders(), readTimeoutMs = 8000))
 
     private fun ctx() = JSONObject().put("client", JSONObject()
         .put("clientName", "WEB").put("clientVersion", VERSION).put("hl", lang()).put("gl", country()))
@@ -86,8 +68,10 @@ object Innertube {
      */
     suspend fun details(v: Video): Details = withContext(Dispatchers.IO) {
         val body = JSONObject().put("context", ctx()).put("videoId", v.id)
-        val player = post("player", body)
-        val next = runCatching { post("next", JSONObject().put("context", ctx()).put("videoId", v.id)) }.getOrNull()
+        val (player, next) = kotlinx.coroutines.coroutineScope {
+            val n = async { runCatching { post("next", JSONObject().put("context", ctx()).put("videoId", v.id)) }.getOrNull() }
+            post("player", body) to n.await()
+        }
         val vd = player.optJSONObject("videoDetails")
         val mf = player.optJSONObject("microformat")?.optJSONObject("playerMicroformatRenderer")
         val dateIso = mf?.optString("publishDate")?.ifBlank { null } ?: mf?.optString("uploadDate")?.ifBlank { null }
@@ -154,6 +138,9 @@ object Innertube {
         }.getOrDefault(def)
     }
 
+    /** Lee ya la versión del cliente android_vr (abre el fichero de yt-dlp una sola vez, al iniciar). */
+    fun init() { vr }
+
     /**
      * Enlaces para reproducir pedidos directamente a YouTube (una petición HTTP, sin Python).
      * Devuelve null si YouTube no da enlaces directos para ese vídeo (entonces se usa yt-dlp).
@@ -166,18 +153,11 @@ object Innertube {
             .put("userAgent", c.ua).put("osName", "Android").put("osVersion", c.osVersion)
             .put("hl", lang()).put("gl", country())))
             .put("videoId", v.id).put("contentCheckOk", true).put("racyCheckOk", true)
-        val conn = (URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false").openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"; doOutput = true
-            connectTimeout = 5000; readTimeout = 7000
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("User-Agent", c.ua)
-            setRequestProperty("X-YouTube-Client-Name", "28")
-            setRequestProperty("X-YouTube-Client-Version", c.version)
-            setRequestProperty("Origin", "https://www.youtube.com")
-        }
-        conn.outputStream.use { it.write(body.toString().toByteArray()) }
-        if (conn.responseCode != 200) return@withContext null
-        val j = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+        val j = JSONObject(runCatching {
+            Http.post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", body.toString(), mapOf(
+                "User-Agent" to c.ua, "X-YouTube-Client-Name" to "28", "X-YouTube-Client-Version" to c.version,
+                "Origin" to "https://www.youtube.com"), readTimeoutMs = 7000)
+        }.getOrNull() ?: return@withContext null)
         if (j.optJSONObject("playabilityStatus")?.optString("status") != "OK") return@withContext null
         val sd = j.optJSONObject("streamingData") ?: return@withContext null
         fun list(a: JSONArray?) = (0 until (a?.length() ?: 0)).map { a!!.getJSONObject(it) }.filter { it.has("url") }
@@ -255,23 +235,11 @@ object Innertube {
     /** Tipo de vídeo en YouTube Music: ATV = grabación de estudio, OMV = videoclip oficial, UGC = subido por usuarios. */
     data class Song(val video: Video, val type: String)
 
-    private fun musicPost(endpoint: String, body: JSONObject): JSONObject {
-        val c = (URL("https://music.youtube.com/youtubei/v1/$endpoint?prettyPrint=false").openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"; doOutput = true
-            connectTimeout = 6000; readTimeout = 8000
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130 Safari/537.36")
-            setRequestProperty("Origin", "https://music.youtube.com")
-            setRequestProperty("Referer", "https://music.youtube.com/")
-            setRequestProperty("X-YouTube-Client-Name", "67")
-            setRequestProperty("X-YouTube-Client-Version", MUSIC_VERSION)
-            setRequestProperty("Accept-Language", "${lang()}-${country()},${lang()};q=0.9")
-            setRequestProperty("Cookie", "SOCS=CAI; CONSENT=YES+cb")
-        }
-        c.outputStream.use { it.write(body.toString().toByteArray()) }
-        if (c.responseCode != 200) error("YouTube Music respondió ${c.responseCode}")
-        return JSONObject(c.inputStream.bufferedReader().use { it.readText() })
-    }
+    private fun musicPost(endpoint: String, body: JSONObject): JSONObject =
+        JSONObject(Http.post("https://music.youtube.com/youtubei/v1/$endpoint?prettyPrint=false", body.toString(),
+            webHeaders() + mapOf("Origin" to "https://music.youtube.com", "Referer" to "https://music.youtube.com/",
+                "X-YouTube-Client-Name" to "67", "X-YouTube-Client-Version" to MUSIC_VERSION),
+            what = "YouTube Music", readTimeoutMs = 8000))
 
     private fun musicCtx() = JSONObject().put("client", JSONObject()
         .put("clientName", "WEB_REMIX").put("clientVersion", MUSIC_VERSION).put("hl", lang()).put("gl", country()))
