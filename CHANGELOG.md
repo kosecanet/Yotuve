@@ -2,6 +2,15 @@
 
 La sección de arriba es la de la próxima versión: se usa como notas al publicar.
 
+## 20/12/2026 · Android Auto (audio)
+
+- El modo música se ve en la pantalla del coche como una app de música: carpeta «Mi música» con tu lista,
+  botones de siguiente/anterior que usan esa lista, carátula y título, y búsqueda por voz («pon …»).
+- Siguiente/anterior también funcionan ahora en la notificación y en la pantalla de bloqueo.
+- Si cierras la app desde recientes mientras usas Android Auto, la música ya no se corta.
+- Vídeo en la pantalla del coche: no disponible (Google solo lo abrirá para el coche aparcado, Android 17+, a apps
+  que lo soliciten). Para ver Android Auto con la app instalada desde aquí hay que activar «Fuentes desconocidas».
+
 ## 18/12/2026 · yt-dlp arranca antes (código compilado guardado)
 
 - yt-dlp venía en un .zip y Python lo recompilaba entero en cada vídeo. Ahora la app lo descomprime en una carpeta

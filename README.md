@@ -11,6 +11,11 @@ Usa [yt-dlp](https://github.com/yt-dlp/yt-dlp) y ffmpeg (vía [youtubedl-android
 - **Bloqueo para niños** en pantalla completa (mantener 5 s el candado).
 - **Descargar** (MP4 hasta 1080p en `Descargas/yotuve`) y **compartir** el archivo o el enlace.
 - **Enviar a la TV**: Chromecast / Google TV o duplicar pantalla.
+- **Android Auto** (solo audio): el modo música aparece como una app de música en la pantalla del coche, con
+  «Mi música», siguiente/anterior y búsqueda por voz. Como la app no viene de Google Play, hay que activar
+  *Fuentes desconocidas* en los ajustes de desarrollador de Android Auto (tocar 10 veces «Versión» en sus ajustes).
+  El vídeo en la pantalla del coche no es posible todavía para apps propias: Google lo abre para el coche aparcado
+  este año (Android 17 o superior) solo a las apps que lo solicitan.
 - **Comentarios**, descripción y página del **canal**.
 - Botón **Atrás** con historial completo.
 - **Se actualiza sola**: yt-dlp en segundo plano y la propia app desde las Releases de este repositorio.

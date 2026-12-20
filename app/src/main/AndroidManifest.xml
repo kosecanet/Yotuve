@@ -38,13 +38,20 @@
         <meta-data
             android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
             android:value="com.jose.yotuve.CastOptionsProvider" />
-        <!-- Reproducción en segundo plano / pantalla bloqueada, con controles en la notificación -->
+        <!-- Android Auto: la app es de tipo música (se explora y se controla desde la pantalla del coche) -->
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+        <!-- Reproducción en segundo plano / pantalla bloqueada, con controles en la notificación,
+             y catálogo navegable para Android Auto -->
         <service
             android:name=".PlaybackService"
             android:exported="true"
             android:foregroundServiceType="mediaPlayback">
             <intent-filter>
+                <action android:name="androidx.media3.session.MediaLibraryService" />
                 <action android:name="androidx.media3.session.MediaSessionService" />
+                <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
         <provider
