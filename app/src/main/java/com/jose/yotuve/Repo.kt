@@ -363,9 +363,14 @@ object Repo {
                 .getOrDefault(emptyList()).ifEmpty { search("tendencias", 15) }), max = 2).take(10)
         val seen = h.map { it.id }.toSet()
         val now = System.currentTimeMillis() / 1000
+        // Canales que ya ves de verdad: sus vídeos nuevos suben
+        val favChannels = h.filter { WatchTime.seconds(it.id) >= WatchTime.MIN_SECONDS }.map { it.channel.lowercase() }.toSet()
+        // Manda el orden de relevancia que da YouTube a cada fuente (i); las visitas y la fecha solo desempatan
+        // un poco: antes las visitas pesaban tanto que los vídeos virales (p. ej. chistes) adelantaban a los relevantes.
         fun score(v: Video, i: Int): Double {
             val days = v.timestamp?.let { ((now - it) / 86400.0).coerceAtLeast(0.0) } ?: 60.0
-            return kotlin.math.ln((v.views ?: 10_000L).toDouble() + 1) * 0.7 - days / 20.0 - i * 0.25
+            return -i * 1.0 + kotlin.math.ln((v.views ?: 10_000L).toDouble() + 1) * 0.15 - minOf(days, 365.0) / 180.0 +
+                (if (v.channel.lowercase() in favChannels) 2.0 else 0.0)
         }
         fun good(l: List<Video>) = l.filter { it.id !in seen && (it.views == null || it.views >= 20_000) && (it.duration ?: 999) > 60 }
             .withIndex().sortedByDescending { (i, x) -> score(x, i) }.map { it.value }

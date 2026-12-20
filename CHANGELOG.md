@@ -2,6 +2,12 @@
 
 La sección de arriba es la de la próxima versión: se usa como notas al publicar.
 
+## 20/12/2026 · Inicio: menos virales, más relevantes
+
+- El orden de las propuestas del inicio daba demasiado peso a las visitas, así que vídeos virales (chistes, etc.)
+  adelantaban a los relacionados de verdad con lo que ves. Ahora manda el orden de relevancia de YouTube; las visitas
+  y la fecha solo desempatan, y suben los vídeos nuevos de canales que ya ves.
+
 ## 20/12/2026 · Android Auto (audio)
 
 - El modo música se ve en la pantalla del coche como una app de música: carpeta «Mi música» con tu lista,
