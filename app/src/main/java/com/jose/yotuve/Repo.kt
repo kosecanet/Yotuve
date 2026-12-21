@@ -394,7 +394,20 @@ object Repo {
         for (l in lists) { var n = 0; for (x in l) { if (n >= 2) break; if (tryAdd(x)) n++ } }
         // Si alguno no dio suficientes, se completa con los siguientes de cada lista
         if (out.size < 10) for (round in 0 until 10) for (l in lists) { l.firstOrNull { it.id !in out && tryAdd(it) }; if (out.size >= 10) break }
-        val feed = out.values.take(10)
+        // Afinidad: un vídeo solo va delante si es de un canal que ves o comparte palabras con lo que has visto o
+        // buscado. Los que YouTube mete por viralidad (chistes, etc.) sin relación contigo se van al final y
+        // como mucho 3 entran en el inicio.
+        val stop = setOf("para", "como", "este", "esta", "pero", "with", "from", "that", "this", "sobre", "desde",
+            "todo", "todos", "video", "vídeo", "oficial", "official", "parte", "capitulo", "capítulo", "cuando", "porque", "mejor")
+        fun words(t: String) = t.lowercase().replace(Regex("""[^\p{L}\p{N} ]"""), " ").split(' ')
+            .filter { it.length > 3 && it !in stop && !it.all(Char::isDigit) }
+        val interest = HashSet<String>()
+        h.filter { WatchTime.seconds(it.id) >= WatchTime.MIN_SECONDS }.take(25).forEach { interest += words(it.title) }
+        Searches.list(10).forEach { interest += words(it) }
+        fun related(v: Video) = v.channel.lowercase() in favChannels || words(v.title).any { it in interest }
+        val all = out.values.toList()
+        val (rel, other) = all.partition { related(it) }
+        val feed = (rel + other.take(3)).take(10)
         if (feed.size >= 6) return@coroutineScope feed
         // Respaldo (si YouTube no respondió): el método anterior con yt-dlp
         val urls = top.take(3).map { mix(it.id) }

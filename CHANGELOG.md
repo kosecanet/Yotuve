@@ -8,6 +8,11 @@ La sección de arriba es la de la próxima versión: se usa como notas al public
   adelantaban a los relacionados de verdad con lo que ves. Ahora manda el orden de relevancia de YouTube; las visitas
   y la fecha solo desempatan, y suben los vídeos nuevos de canales que ya ves.
 
+## 21/12/2026 · Inicio: sin vídeos virales que no tienen que ver contigo
+
+- Un recomendado solo va delante si es de un canal que ya ves o comparte palabras con lo que has visto (30 s o más)
+  o buscado. Los que YouTube mete por ser virales (chistes, etc.) sin relación contigo van al final y como mucho 3.
+
 ## 21/12/2026 · Añadir canciones por voz y desde Android Auto
 
 - «Añadir canciones» tiene un botón de micrófono: dices la canción o el artista y busca solo.
