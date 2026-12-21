@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0F0F0F">
+<title>yotuve · pantalla</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23FF0000'/%3E%3Cpath d='M25 18v28l22-14z' fill='white'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="kind-desktop">
+
+<!-- 1. Vincular: QR -->
+<main id="pair" class="screen">
+  <div class="brand"><span class="logo"><svg viewBox="0 0 64 64"><path d="M25 18v28l22-14z"/></svg></span> yotuve</div>
+  <div class="pair-body">
+    <div class="qr-card"><canvas id="qr" width="10" height="10" aria-label="Código QR"></canvas></div>
+    <div class="pair-text">
+      <h1>Usa esta pantalla con tu móvil</h1>
+      <ol>
+        <li>Abre <b>yotuve</b> en el móvil.</li>
+        <li>Menú <b>⋮</b> → <b>Vincular pantalla</b> y escanea el QR.</li>
+        <li>Elige un vídeo o música: se verá aquí, sin anuncios.</li>
+      </ol>
+      <p class="code">Código: <b id="code">····</b></p>
+      <p class="status" id="net">Conectando…</p>
+    </div>
+  </div>
+  <p class="foot">Se adapta solo: tele, ordenador o tablet · <a id="reset" href="#">Generar otro código</a></p>
+</main>
+
+<!-- 2. Vinculado, a la espera -->
+<main id="idle" class="screen hidden">
+  <div class="brand"><span class="logo"><svg viewBox="0 0 64 64"><path d="M25 18v28l22-14z"/></svg></span> yotuve</div>
+  <div class="idle-body">
+    <div class="pulse"></div>
+    <h1 id="idle-title">Pantalla vinculada</h1>
+    <p>Elige un vídeo o una canción en el móvil y se reproducirá aquí.</p>
+  </div>
+  <p class="foot"><a id="unlink" href="#">Desvincular</a></p>
+</main>
+
+<!-- 3. Reproduciendo -->
+<main id="player" class="screen hidden">
+  <video id="vid" playsinline></video>
+  <audio id="aud"></audio>
+  <div id="cover" class="cover hidden"><img id="art" alt=""><div class="eq"><i></i><i></i><i></i><i></i></div></div>
+  <div id="spin" class="spin hidden"></div>
+  <div id="msg" class="msg hidden"></div>
+  <div id="ui" class="ui">
+    <div class="top"><div class="ttl" id="ttl"></div><div class="sub" id="sub"></div></div>
+    <div class="bottom">
+      <div class="bar" id="bar"><div class="fill" id="fill"></div></div>
+      <div class="row">
+        <span id="tcur">0:00</span>
+        <div class="btns">
+          <button id="b-back" aria-label="Atrás 10 segundos">⟲10</button>
+          <button id="b-play" class="big" aria-label="Reproducir o pausar">❚❚</button>
+          <button id="b-fwd" aria-label="Adelante 10 segundos">10⟳</button>
+          <button id="b-fs" aria-label="Pantalla completa">⛶</button>
+        </div>
+        <span id="tdur">0:00</span>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script src="qr.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
