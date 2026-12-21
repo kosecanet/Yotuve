@@ -68,7 +68,15 @@ object AutoLibrary {
         return tracks
     }
 
-    private fun playTrack(t: Track) { Music.add(t); Music.playAt(Music.queue.lastIndex) }
+    /**
+     * Desde el coche las canciones se añaden SIEMPRE al final de la lista, sin cortar la que suena. Solo si
+     * no suena música, empieza la elegida. Si ya estaba en la lista, no se duplica.
+     */
+    private fun playTrack(t: Track) {
+        val i = Music.queue.indexOfFirst { it.id == t.id }
+        if (i < 0) Music.add(t)
+        if (!Music.active) Music.playAt(if (i >= 0) i else Music.queue.lastIndex)
+    }
 
     /**
      * Lo que se elige en el coche llega aquí en vez de cargarse en el reproductor (no trae enlace de audio).
@@ -166,7 +174,10 @@ object AutoLibrary {
 
         override fun onGetSearchResult(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, query: String,
                                        page: Int, pageSize: Int, params: LibraryParams?): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
-            val all = (searches[query] ?: emptyList()).mapNotNull { t -> t.id?.let { song("s:$it", t) } }
+            // Las que ya están en la lista salen con ✓ (se añaden siempre al final al elegirlas)
+            val inList = Music.queue.mapNotNull { it.id }.toSet()
+            val all = (searches[query] ?: emptyList()).mapNotNull { t -> t.id?.let {
+                song("s:$it", if (it in inList) t.copy(title = "✓ ${t.title}") else t) } }
             return done(LibraryResult.ofItemList(page(all, page, pageSize), params))
         }
 

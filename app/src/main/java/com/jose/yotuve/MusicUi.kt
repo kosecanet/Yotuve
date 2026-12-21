@@ -325,6 +325,22 @@ private fun SearchAddDialog(onDismiss: () -> Unit) {
                 .ifEmpty { runCatching { Innertube.search(q) }.getOrDefault(emptyList()).filter { (it.duration ?: 0) in 30..1200 } }
             busy = false
         } }
+    // Dictado por voz: abre el reconocimiento de voz del móvil y busca lo que digas
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val speech = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { r ->
+        val text = r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (r.resultCode == android.app.Activity.RESULT_OK && !text.isNullOrBlank()) { q = text; go() }
+    }
+    fun listen() {
+        try {
+            speech.launch(android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Di una canción o un artista"))
+        } catch (_: Exception) {
+            android.widget.Toast.makeText(ctx, "Este móvil no tiene reconocimiento de voz", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
     AlertDialog(onDismissRequest = onDismiss,
         title = { Text("Añadir canciones") },
         text = {
@@ -333,7 +349,12 @@ private fun SearchAddDialog(onDismiss: () -> Unit) {
                     placeholder = { Text("Artista o canción") },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { go() }),
-                    trailingIcon = { IconButton(onClick = { go() }) { Icon(Icons.Default.Search, "Buscar") } })
+                    trailingIcon = {
+                        Row {
+                            IconButton(onClick = { listen() }) { Icon(Icons.Default.Mic, "Buscar por voz") }
+                            IconButton(onClick = { go() }) { Icon(Icons.Default.Search, "Buscar") }
+                        }
+                    })
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp), color = MRed)
                 LazyColumn {
                     items(res, key = { it.id }) { v ->

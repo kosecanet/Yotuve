@@ -8,6 +8,13 @@ La sección de arriba es la de la próxima versión: se usa como notas al public
   adelantaban a los relacionados de verdad con lo que ves. Ahora manda el orden de relevancia de YouTube; las visitas
   y la fecha solo desempatan, y suben los vídeos nuevos de canales que ya ves.
 
+## 21/12/2026 · Añadir canciones por voz y desde Android Auto
+
+- «Añadir canciones» tiene un botón de micrófono: dices la canción o el artista y busca solo.
+- En Android Auto, elegir un resultado de la búsqueda (por texto o por voz, «pon …») lo añade SIEMPRE al final de
+  la lista, sin cortar la que suena. Solo si no suena música, empieza esa canción. Las que ya estaban en la lista
+  salen con ✓ y no se duplican.
+
 ## 21/12/2026 · Android Auto: me gusta y no me gusta en el coche
 
 - La pantalla de reproducción del coche tiene ahora los botones «Me gusta» y «No me gusta» del modo música
