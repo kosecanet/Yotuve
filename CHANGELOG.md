@@ -8,6 +8,13 @@ La sección de arriba es la de la próxima versión: se usa como notas al public
   adelantaban a los relacionados de verdad con lo que ves. Ahora manda el orden de relevancia de YouTube; las visitas
   y la fecha solo desempatan, y suben los vídeos nuevos de canales que ya ves.
 
+## 21/12/2026 · Android Auto: me gusta y no me gusta en el coche
+
+- La pantalla de reproducción del coche tiene ahora los botones «Me gusta» y «No me gusta» del modo música
+  (el activo se ve relleno). «No me gusta» salta a la siguiente, como en la app. Se refrescan solos al cambiar de
+  canción o al valorar desde el móvil.
+- El tamaño de esa pantalla y si se puede tocar con el coche en marcha lo decide Android Auto y el coche, no la app.
+
 ## 20/12/2026 · Android Auto (audio)
 
 - El modo música se ve en la pantalla del coche como una app de música: carpeta «Mi música» con tu lista,

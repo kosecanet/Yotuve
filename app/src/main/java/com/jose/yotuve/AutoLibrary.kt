@@ -8,7 +8,10 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService.LibraryParams
 import androidx.media3.session.MediaLibraryService.MediaLibrarySession
+import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -87,7 +90,48 @@ object AutoLibrary {
         return true
     }
 
+    // ---------- Botones "me gusta" / "no me gusta" en la pantalla de reproducción del coche
+    private val LIKE = SessionCommand("yotuve.like", android.os.Bundle.EMPTY)
+    private val DISLIKE = SessionCommand("yotuve.dislike", android.os.Bundle.EMPTY)
+    private var lastKey = ""
+    var session: MediaLibrarySession? = null
+
+    /** Solo en modo música; el botón activo se ve relleno. */
+    fun layout(): ImmutableList<CommandButton> {
+        if (!Music.active) return ImmutableList.of()
+        val r = Music.ratingOf(Music.current)
+        return ImmutableList.of(
+            CommandButton.Builder().setDisplayName("No me gusta").setSessionCommand(DISLIKE)
+                .setIconResId(if (r == -1) R.drawable.ic_thumb_down_on else R.drawable.ic_thumb_down).build(),
+            CommandButton.Builder().setDisplayName("Me gusta").setSessionCommand(LIKE)
+                .setIconResId(if (r == 1) R.drawable.ic_thumb_up_on else R.drawable.ic_thumb_up).build())
+    }
+
+    /** Actualiza los botones del coche si ha cambiado algo (canción, valoración o modo música). */
+    fun refreshLayout() {
+        val key = "${Music.active}|${Music.current?.id}|${Music.ratingOf(Music.current)}"
+        if (key == lastKey) return
+        lastKey = key
+        session?.setCustomLayout(layout())
+    }
+
     val callback = object : MediaLibrarySession.Callback {
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+            val cmds = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(LIKE).add(DISLIKE).build()
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(cmds).setCustomLayout(layout()).build()
+        }
+
+        override fun onCustomCommand(session: MediaSession, controller: MediaSession.ControllerInfo,
+                                     customCommand: SessionCommand, args: android.os.Bundle): ListenableFuture<SessionResult> {
+            when (customCommand.customAction) {
+                "yotuve.like" -> Music.like()
+                "yotuve.dislike" -> Music.dislike()
+            }
+            refreshLayout()
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+
         override fun onGetLibraryRoot(session: MediaLibrarySession, browser: MediaSession.ControllerInfo,
                                       params: LibraryParams?) = done(LibraryResult.ofItem(folder(ROOT, "yotuve"), params))
 

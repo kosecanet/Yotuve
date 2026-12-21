@@ -70,7 +70,13 @@ class PlaybackService : MediaLibraryService() {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         session = MediaLibrarySession.Builder(this, CarPlayer(PlayerHolder.get(this)), AutoLibrary.callback)
-            .setSessionActivity(open).build()
+            .setSessionActivity(open).setCustomLayout(AutoLibrary.layout()).build()
+        AutoLibrary.session = session
+        // Botones de "me gusta" del coche: se refrescan al cambiar de canción o de valoración
+        PlayerHolder.get(this).addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) { AutoLibrary.refreshLayout() }
+        })
+        Music.onChanged = { AutoLibrary.refreshLayout() }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
@@ -84,6 +90,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        Music.onChanged = null; AutoLibrary.session = null
         session?.run { player.release(); release() }
         session = null
         PlayerHolder.clear()

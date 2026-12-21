@@ -105,7 +105,11 @@ object Music {
         val m = ratings.toMutableMap()
         if (m[id]?.r == r) m.remove(id) else m[id] = Rating(id, r, t.title, t.artist)
         ratings = m; save()
+        onChanged?.invoke()
     }
+
+    /** Lo pone el servicio de Android Auto: se avisa al cambiar una valoración para refrescar los botones del coche. */
+    var onChanged: (() -> Unit)? = null
 
     /** Cambia la frase de ambiente; las canciones auto que aún no han sonado se rehacen con ella. */
     fun updateVibe(v: String) {
