@@ -311,6 +311,33 @@ class MainVM : ViewModel() {
     }
 
     var pip by mutableStateOf(false)
+    /** Vídeo que ha fallado en la pantalla vinculada (o que se ha pedido ver en el móvil): ese se ve aquí. */
+    var screenOffId by mutableStateOf<String?>(null)
+    /** El vídeo actual va a la pantalla web vinculada (el móvil hace de mando). */
+    fun toScreen() = Screen.on && screenOffId != current?.id
+
+    /** La pantalla no pudo (o no quieres verlo allí): sigue en el móvil por donde iba. */
+    fun screenFail(silent: Boolean = false) {
+        val v = current ?: return
+        if (!silent) Toast.makeText(App.instance, "La pantalla no pudo reproducirlo; sigue en el móvil", Toast.LENGTH_LONG).show()
+        screenOffId = v.id
+        Screen.cmd("stop")
+        PlayerHolder.current()?.let { p ->
+            if (PlayerHolder.loadedId == v.id) { if (Screen.lastId == v.id && Screen.lastPos > 0) p.seekTo(Screen.lastPos * 1000); p.play() }
+        }
+    }
+
+    /** Vuelve a mandar a la pantalla lo que se estaba reproduciendo (recién vinculada o recargada). */
+    fun resendToScreen() {
+        if (Music.active) { Music.playAt(Music.index); return }
+        val v = current ?: return; val st = streams ?: return
+        if (!toScreen()) return
+        val p = PlayerHolder.current()
+        val pos = if (Screen.lastId == v.id && Screen.lastPos > 0) Screen.lastPos * 1000 else (p?.currentPosition ?: 0L)
+        p?.pause()
+        Screen.playVideo(v, st, pos)
+    }
+
     var casting by mutableStateOf(false)
     var castStatus by mutableStateOf<String?>(null)
 
@@ -344,6 +371,8 @@ class MainVM : ViewModel() {
         saveProgress()
         current = null; fullscreen = false; showComments = false
         if (casting) CastHelper.player?.stop()
+        if (toScreen()) Screen.cmd("stop")
+        screenOffId = null
         PlayerHolder.current()?.let { it.stop(); it.clearMediaItems() }
         PlayerHolder.loadedId = null
     }
@@ -362,6 +391,7 @@ class MainVM : ViewModel() {
         if (PlayerHolder.loadedId != v.id) PlayerHolder.current()?.let { p ->
             if (p.isPlaying) { crossfade = true; fadeVolume(p, 0.15f, 600) } else p.stop()
         }
+        if (screenOffId != v.id) screenOffId = null
         current = v; streams = null; error = null; details = null
         Diag.t0 = System.currentTimeMillis(); Diag.links = ""
         dlProgress = if (dlId == v.id) dlProgress else null
@@ -453,14 +483,15 @@ class MainVM : ViewModel() {
             viewModelScope.launch {
                 fadeVolume(p, 0f, 250); kotlinx.coroutines.delay(260)
                 p.setMediaSource(PlayerCache.source(ctx, v, st, url), pos); p.prepare()
-                p.playWhenReady = !casting
+                p.playWhenReady = !casting && !toScreen()
                 fadeVolume(p, 1f, 900)
             }
         } else {
             p.volume = 1f
             p.setMediaSource(PlayerCache.source(ctx, v, st, url), pos); p.prepare()
-            p.playWhenReady = !casting   // si está en la TV, en el móvil queda en pausa
+            p.playWhenReady = !casting && !toScreen()   // si está en la TV o en la pantalla web, en el móvil queda en pausa
         }
+        if (start == null && toScreen()) Screen.playVideo(v, st, pos)
         PlayerHolder.loadedId = v.id; PlayerHolder.loadedUrl = url
         if (start == null && pos > 0)
             Toast.makeText(ctx, "Continuando desde ${fmtDur(pos / 1000)}", Toast.LENGTH_SHORT).show()
@@ -573,7 +604,18 @@ class MainVM : ViewModel() {
     }
 
     // Al final de la clase: así todas las propiedades ya están creadas antes de usarlas
-    init { Music.load(); Music.onStart = { if (current != null) closeVideo() } }
+    init {
+        Music.load(); Music.onStart = { if (current != null) closeVideo() }
+        Screen.onEnded = { id -> viewModelScope.launch { if (Music.active) Music.next() else if (current?.id == id) onEnded() } }
+        Screen.onError = { id -> viewModelScope.launch {
+            if (Music.active) { Music.status = "La pantalla no pudo reproducir esa canción, paso a la siguiente"; Music.next() }
+            else if (current?.id == id) screenFail() } }
+        Screen.onWebReady = { viewModelScope.launch { resendToScreen() } }
+        Screen.onUnlinked = { viewModelScope.launch {
+            if (Music.active) Music.playAt(Music.index)
+            else current?.let { v -> PlayerHolder.current()?.let { p -> if (PlayerHolder.loadedId == v.id) {
+                if (Screen.lastId == v.id && Screen.lastPos > 0) p.seekTo(Screen.lastPos * 1000); p.play() } } } } }
+    }
     init {
         home()
         viewModelScope.launch {
@@ -779,6 +821,8 @@ fun MiniPlayer(vm: MainVM) {
 fun TopBar(onSearch: () -> Unit, onHome: () -> Unit, onMusic: () -> Unit = {}) {
     val ctx = LocalContext.current
     var menu by remember { mutableStateOf(false) }
+    var screenDlg by remember { mutableStateOf(false) }
+    if (screenDlg) ScreenDialog { screenDlg = false }
     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         // Tocar el logo: inicio. Mantenerlo pulsado: menú (versión y modo música)
         Row(Modifier.pointerInput(Unit) { detectTapGestures(onTap = { onHome() }, onLongPress = { menu = true }) },
@@ -808,6 +852,8 @@ fun TopBar(onSearch: () -> Unit, onHome: () -> Unit, onMusic: () -> Unit = {}) {
                         ctx.startActivity(Intent(Intent.ACTION_VIEW,
                             android.net.Uri.parse("https://github.com/kosecanet/Yotuve/releases/tag/v$vCode")))
                     })
+                DropdownMenuItem(text = { Text(if (Screen.on) "Pantalla vinculada" else "Vincular pantalla (QR)") },
+                    leadingIcon = { Icon(Icons.Default.QrCodeScanner, null) }, onClick = { menu = false; screenDlg = true })
                 if (Diag.text.isNotBlank()) DropdownMenuItem(text = { Text(Diag.text, fontSize = 12.sp) }, enabled = false, onClick = {})
                 DropdownMenuItem(text = { Text("Todas las versiones") }, leadingIcon = { Icon(Icons.Default.History, null) },
                     onClick = {
@@ -1006,6 +1052,7 @@ fun PlayerScreen(vm: MainVM, v: Video) {
         )
         if (vm.streams == null && !vm.casting)   // mientras carga: la miniatura en vez de negro
             AsyncImage(v.thumb, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        if (vm.toScreen() && !vm.casting) ScreenOverlay(vm)
         if (vm.casting) Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(Icons.Default.Cast, null, tint = Color.White, modifier = Modifier.size(40.dp))
             Text(vm.castStatus ?: "Conectado a la TV", color = Color.White, fontSize = 14.sp)

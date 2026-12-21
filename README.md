@@ -4,6 +4,7 @@ YouTube simplificado para Android: **sin anuncios**, rápido y ligero.
 Usa [yt-dlp](https://github.com/yt-dlp/yt-dlp) y ffmpeg (vía [youtubedl-android](https://github.com/JunkFood02/youtubedl-android)) para reproducir y descargar.
 
 ## Funciones
+- **Pantalla web** (`/docs`, GitHub Pages): abre la página en tele, ordenador o tablet, escanea su QR desde el menú ⋮ → «Vincular pantalla» y lo que reproduzcas se verá allí, sin anuncios; el móvil hace de mando.
 - **Inicio** con recomendaciones según lo que ves (variadas y priorizando lo más nuevo), **Seguir viendo** y **Shorts**.
 - **Buscador** con las sugerencias de YouTube y resultados paginados.
 - **Reproductor** sin anuncios: calidad automática según el tamaño, pantalla completa, ventana flotante,

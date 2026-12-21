@@ -26,6 +26,7 @@ class App : Application() {
         }
         scope.launch { kotlinx.coroutines.delay(3000); Updater.check(this@App) }   // ¿hay versión nueva de yotuve?
         // Deja abierta la conexión con YouTube (DNS + cifrado): el primer vídeo arranca antes
+        Screen.init()
         scope.launch(kotlinx.coroutines.Dispatchers.IO) { Http.warmUp(); runCatching { Innertube.init() } }
         scope.launch {
             try {

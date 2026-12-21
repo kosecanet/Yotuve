@@ -8,6 +8,15 @@ La sección de arriba es la de la próxima versión: se usa como notas al public
   adelantaban a los relacionados de verdad con lo que ves. Ahora manda el orden de relevancia de YouTube; las visitas
   y la fecha solo desempatan, y suben los vídeos nuevos de canales que ya ves.
 
+## 21/12/2026 · Pantalla web vinculada por QR
+
+- Nueva página web (carpeta `docs`, para GitHub Pages): muestra un QR; en el móvil, menú ⋮ → «Vincular pantalla»
+  y escaneas (o escribes el código).
+- Lo que reproduzcas (vídeos y música) se ve y se oye en esa pantalla; el móvil hace de mando: pausa, ±10 s y
+  «Ver en el móvil». Se adapta a tele (mando a distancia), ordenador y tablet, con el mismo estilo que la app.
+- Enlace por un tema privado del servicio gratuito ntfy.sh (sin servidor propio). Si la pantalla no puede
+  reproducir un vídeo (YouTube a veces rechaza enlaces fuera del móvil) sigue en el móvil por donde iba.
+
 ## 21/12/2026 · Música: reintento cuando una canción no suena
 
 - Si una canción falla (enlace caducado o rechazado por YouTube), ya no salta directamente: la reintenta una vez

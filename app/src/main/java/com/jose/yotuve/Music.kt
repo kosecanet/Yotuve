@@ -167,6 +167,7 @@ object Music {
             .onFailure { lastFail = it.message?.lineSequence()?.firstOrNull { l -> l.isNotBlank() }?.take(90) }
             .getOrNull() ?: return null
         val url = st.audio ?: st.video
+        urls[t.id!!] = url
         val meta = MediaMetadata.Builder().setTitle(t.title).setArtist(t.artist)
             .setArtworkUri(t.thumb?.let { android.net.Uri.parse(it) }).build()
         return PlayerCache.audioSource(App.instance, "music-${t.id}", url, st.ua,
@@ -177,6 +178,9 @@ object Music {
     private var lastFail: String? = null
     /** Canciones que ya se han reintentado una vez con otro método (para no entrar en bucle). */
     private val retried = HashSet<String>()
+
+    /** Enlace de audio de cada canción preparada (para mandarlo a la pantalla web vinculada). */
+    private val urls = HashMap<String, String>()
 
     private fun nextIndex(from: Int = index): Int? {
         if (queue.isEmpty()) return null
@@ -381,6 +385,15 @@ object Music {
     }
 
     private suspend fun startSource(p: ExoPlayer, src: androidx.media3.exoplayer.source.MediaSource, i: Int) {
+        // Pantalla web vinculada: la canción suena allí y el móvil solo hace de mando
+        val tr = queue.getOrNull(i); val u = tr?.id?.let { urls[it] }
+        if (Screen.on && tr != null && u != null) {
+            PlayerHolder.loadedId = "music"; PlayerHolder.loadedUrl = null
+            status = null; p.stop(); p.volume = 1f; fadingOut = false
+            Screen.playMusic(tr, u)
+            startWatcher(); ensureNext(); preloadNext()
+            return
+        }
         PlayerHolder.loadedId = "music"; PlayerHolder.loadedUrl = null
         status = null
         Quality.videoEnabled(false)
@@ -401,6 +414,7 @@ object Music {
 
     fun toggle() {
         if (!active) { if (index < 0 && queue.isNotEmpty()) index = 0; playAt(index); return }
+        if (Screen.on) { Screen.cmd("toggle"); return }
         val p = player()
         if (p.isPlaying) scope.launch { fade(p, 0f, 300); p.pause() } else { p.play(); scope.launch { fade(p, 1f, 400) } }
     }
@@ -422,7 +436,7 @@ object Music {
         playAt(i)
     }
 
-    fun seek(ms: Long) { if (active) player().seekTo(ms) }
+    fun seek(ms: Long) { if (active) { if (Screen.on) Screen.cmd("seekto", ms / 1000.0) else player().seekTo(ms) } }
 
     fun toggleShuffle() { shuffle = !shuffle; preloaded = null; save(); preloadNext() }
 
@@ -436,6 +450,7 @@ object Music {
     fun stop() {
         if (!active) return
         active = false; watcher?.cancel()
+        if (Screen.on) Screen.cmd("stop")
         val p = player(); p.stop(); p.clearMediaItems(); p.volume = 1f
         p.repeatMode = Player.REPEAT_MODE_OFF
         Quality.videoEnabled(true)
