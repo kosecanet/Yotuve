@@ -357,7 +357,8 @@ object Music {
         if (i !in queue.indices) return
         index = i; save()
         if (!active) onStart?.invoke()
-        active = true; loading = true; status = null
+        active = true; loading = true
+        if (status?.startsWith("Error") != true && status?.startsWith("No se pudo") != true) status = null
         scope.launch {
             val p = player()
             ensureListener(p)
@@ -381,6 +382,7 @@ object Music {
 
     private suspend fun startSource(p: ExoPlayer, src: androidx.media3.exoplayer.source.MediaSource, i: Int) {
         PlayerHolder.loadedId = "music"; PlayerHolder.loadedUrl = null
+        status = null
         Quality.videoEnabled(false)
         p.repeatMode = if (repeat == 2) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         p.volume = 0f
