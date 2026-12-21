@@ -8,6 +8,13 @@ La sección de arriba es la de la próxima versión: se usa como notas al public
   adelantaban a los relacionados de verdad con lo que ves. Ahora manda el orden de relevancia de YouTube; las visitas
   y la fecha solo desempatan, y suben los vídeos nuevos de canales que ya ves.
 
+## 21/12/2026 · Música: reintento cuando una canción no suena
+
+- Si una canción falla (enlace caducado o rechazado por YouTube), ya no salta directamente: la reintenta una vez
+  con un enlace nuevo, pidiendo solo el audio por otro método.
+- Si aun así no suena, el aviso dice el motivo del fallo (por ejemplo «HTTP 403») para saber qué pasa.
+- La extracción de vídeo acepta también audio que no sea m4a si no hay otro.
+
 ## 21/12/2026 · Inicio: sin vídeos virales que no tienen que ver contigo
 
 - Un recomendado solo va delante si es de un canal que ya ves o comparte palabras con lo que has visto (30 s o más)

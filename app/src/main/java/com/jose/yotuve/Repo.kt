@@ -551,12 +551,13 @@ object Repo {
         )
     }
 
-    private suspend fun extract(v: Video, maxHeight: Int, fast: Boolean): Pair<Streams, Details> {
+    private suspend fun extract(v: Video, maxHeight: Int, fast: Boolean, fmt: String? = null): Pair<Streams, Details> {
         val req = YoutubeDLRequest(v.url).apply {
             addOption("-J")
             // H.264 (avc1) primero: todos los móviles lo decodifican por hardware. AV1/VP9 en muchos
             // móviles se decodifican por software y gastan muchísima más batería.
-            addOption("-f", "bv*[height<=$maxHeight][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=$maxHeight][ext=mp4]+ba[ext=m4a]/b[height<=$maxHeight]/b")
+            addOption("-f", fmt ?: ("bv*[height<=$maxHeight][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=$maxHeight][ext=mp4]+ba[ext=m4a]/" +
+                "bv*[height<=$maxHeight][vcodec^=avc1]+ba/b[height<=$maxHeight]/b"))
             addOption("--no-playlist")
         }
         val yt = if (fast) "player_client=android_vr;player_skip=webpage,configs;skip=translated_subs,hls,dash"
@@ -575,6 +576,18 @@ object Repo {
             Streams(rf.getJSONObject(0).getString("url"), rf.optJSONObject(1)?.optString("url"), v.title, videos)
         else Streams(j.getString("url"), null, v.title)
         return st to detailsFrom(j, v, emptyList())
+    }
+
+    /**
+     * Solo el audio, para reintentar una canción que falló: extracción completa con yt-dlp pidiendo audio
+     * (m4a, o el que haya) por HTTPS, sin depender del enlace directo ni del que estuviera guardado.
+     */
+    suspend fun audioStreams(v: Video): Streams = withContext(Dispatchers.IO) {
+        invalidate(v.id); skipDirectFor(v.id)
+        waitReady()
+        val st = extract(v, 720, fast = false, fmt = "ba[ext=m4a][protocol^=http]/ba[protocol^=http]/b[protocol^=http]/ba/b").first
+        synchronized(streamsCache) { streamsCache[v.id] = System.currentTimeMillis() to st }
+        st
     }
 
     /** Olvida los enlaces guardados de un vídeo (caducados o que han dado error). */

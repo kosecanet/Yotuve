@@ -160,16 +160,23 @@ object Music {
     }
 
     /** Solo el audio de la canción (menos datos y batería que el vídeo). */
-    private suspend fun source(i: Int): androidx.media3.exoplayer.source.MediaSource? {
+    private suspend fun source(i: Int, retry: Boolean = false): androidx.media3.exoplayer.source.MediaSource? {
         val t = resolve(i) ?: return null
         val v = Video(t.id!!, t.title, t.artist, t.duration, null, t.thumb ?: "")
-        val st = runCatching { Repo.fastStreams(v) }.getOrNull() ?: return null
+        val st = (if (retry) runCatching { Repo.audioStreams(v) } else runCatching { Repo.fastStreams(v) })
+            .onFailure { lastFail = it.message?.lineSequence()?.firstOrNull { l -> l.isNotBlank() }?.take(90) }
+            .getOrNull() ?: return null
         val url = st.audio ?: st.video
         val meta = MediaMetadata.Builder().setTitle(t.title).setArtist(t.artist)
             .setArtworkUri(t.thumb?.let { android.net.Uri.parse(it) }).build()
         return PlayerCache.audioSource(App.instance, "music-${t.id}", url, st.ua,
             MediaItem.Builder().setUri(url).setMediaId("music-${t.id}").setMediaMetadata(meta))
     }
+
+    /** Motivo del último fallo al obtener el audio, para mostrarlo al saltar una canción. */
+    private var lastFail: String? = null
+    /** Canciones que ya se han reintentado una vez con otro método (para no entrar en bucle). */
+    private val retried = HashSet<String>()
 
     private fun nextIndex(from: Int = index): Int? {
         if (queue.isEmpty()) return null
@@ -359,16 +366,28 @@ object Music {
             preloaded = null
             loading = false
             if (index != i) return@launch
-            if (src == null) { status = "No se encontró \"${queue.getOrNull(i)?.title}\""; next(); return@launch }
-            PlayerHolder.loadedId = "music"; PlayerHolder.loadedUrl = null
-            Quality.videoEnabled(false)
-            p.repeatMode = if (repeat == 2) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-            p.volume = 0f
-            p.setMediaSource(src); p.prepare(); p.play()
-            fadingOut = false
-            fade(p, 1f, 1200)
-            startWatcher(); ensureNext(); preloadNext()
+            if (src == null) {
+                val t = queue.getOrNull(i)
+                // Un reintento con otro método antes de rendirse
+                val again = if (t?.id != null && retried.add(t.id)) { status = "Reintentando \"${t.title}\"…"; loading = true; source(i, retry = true).also { loading = false } } else null
+                if (index != i) return@launch
+                if (again == null) { status = "No se pudo \"${t?.title}\"${lastFail?.let { " ($it)" } ?: ""}, paso a la siguiente"; next(); return@launch }
+                status = null
+                startSource(p, again, i); return@launch
+            }
+            startSource(p, src, i)
         }
+    }
+
+    private suspend fun startSource(p: ExoPlayer, src: androidx.media3.exoplayer.source.MediaSource, i: Int) {
+        PlayerHolder.loadedId = "music"; PlayerHolder.loadedUrl = null
+        Quality.videoEnabled(false)
+        p.repeatMode = if (repeat == 2) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        p.volume = 0f
+        p.setMediaSource(src); p.prepare(); p.play()
+        fadingOut = false
+        fade(p, 1f, 1200)
+        startWatcher(); ensureNext(); preloadNext()
     }
 
     /** Prepara la siguiente canción mientras suena la actual: el cambio es inmediato. */
@@ -429,7 +448,19 @@ object Music {
                 if (active && state == Player.STATE_ENDED) next()
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                if (active) { status = "Error con \"${current?.title}\", paso a la siguiente"; next() }
+                if (!active) return
+                val t = current
+                val why = (error.cause?.message ?: error.errorCodeName).lineSequence().first().take(80)
+                // Primero un reintento con enlace nuevo (el guardado puede haber caducado o ser rechazado)
+                if (t?.id != null && retried.add(t.id)) {
+                    val i = index; status = "Reintentando \"${t.title}\"…"
+                    scope.launch {
+                        val src = source(i, retry = true)
+                        if (index != i || !active) return@launch
+                        if (src == null) { status = "Error con \"${t.title}\" ($why), paso a la siguiente"; next() }
+                        else { status = null; startSource(player(), src, i) }
+                    }
+                } else { status = "Error con \"${t?.title}\" ($why), paso a la siguiente"; next() }
             }
         })
     }
