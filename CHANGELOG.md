@@ -8,6 +8,14 @@ La sección de arriba es la de la próxima versión: se usa como notas al public
   adelantaban a los relacionados de verdad con lo que ves. Ahora manda el orden de relevancia de YouTube; las visitas
   y la fecha solo desempatan, y suben los vídeos nuevos de canales que ya ves.
 
+## 21/12/2026 · Puente propio para la pantalla web (Debian)
+
+- Nueva carpeta `puente/`: servicio para tu Debian (paquete `yotuve-puente_…_all.deb`, un solo archivo de Python,
+  sin registros ni disco) que une la pantalla web con el móvil. Va en `https://yotuve.canetloroig.info`
+  (puerto local 8788, no choca con el de Polis). Cada versión publica el `.deb`.
+- La pantalla web y la app lo usan por defecto en vez del servicio público ntfy.sh: sin límite diario de mensajes.
+- Instalación y ajustes de ISPConfig en `puente/README.md`.
+
 ## 21/12/2026 · Pantalla web vinculada por QR
 
 - Nueva página web (carpeta `docs`, para GitHub Pages): muestra un QR; en el móvil, menú ⋮ → «Vincular pantalla»

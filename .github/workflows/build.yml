@@ -72,12 +72,25 @@ jobs:
           name: yotuve-1.${{ env.VC }}
           path: out/*arm64*.apk
 
+      # Puente de la pantalla web (servicio para Debian): pruebas, paquete .deb y prueba de instalarlo y arrancarlo
+      - name: Puente (pruebas y paquete Debian)
+        run: |
+          python3 -m unittest discover -s puente/tests
+          puente/packaging/build-deb.sh "1.$VC"
+          sudo dpkg -i "yotuve-puente_1.${VC}_all.deb"
+          sleep 2
+          systemctl is-active yotuve-puente || (systemctl status yotuve-puente --no-pager || true; exit 1)
+          curl -fsS http://127.0.0.1:8788/ | grep "Puente de yotuve"
+          sudo dpkg -r yotuve-puente
+          mv "yotuve-puente_1.${VC}_all.deb" out/
+
       - name: Notas de la versión (primera sección de CHANGELOG.md)
         if: github.event_name == 'push' || inputs.publicar
         run: |
           awk '/^## /{n++; if(n==1){next}} n==1' CHANGELOG.md > notes.md
           echo "" >> notes.md
           echo "Instala \`yotuve-arm64-v8a-…apk\` (casi todos los móviles) o \`yotuve-universal-…apk\` si ese no funciona." >> notes.md
+          echo "El paquete \`yotuve-puente_…_all.deb\` es el puente de la pantalla web, para tu servidor Debian (ver carpeta puente)." >> notes.md
           cat notes.md
 
       - name: Publicar Release
@@ -87,5 +100,7 @@ jobs:
           tag_name: v${{ env.VC }}
           name: yotuve 1.${{ env.VC }}
           body_path: notes.md
-          files: out/*.apk
+          files: |
+            out/*.apk
+            out/*.deb
           make_latest: true

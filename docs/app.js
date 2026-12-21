@@ -1,9 +1,9 @@
 /* yotuve · pantalla: recibe del móvil lo que se reproduce y lo muestra aquí.
-   Enlace: un tema privado de ntfy (pub/sub por HTTP). El móvil escribe en <id>a y esta página en <id>b. */
+   Enlace: un tema privado en el puente (pub/sub por HTTP, ver /puente). El móvil escribe en <id>a y esta página en <id>b. */
 (function () {
   'use strict';
   const $ = (id) => document.getElementById(id);
-  const DEFAULT_SRV = 'https://ntfy.sh';
+  const DEFAULT_SRV = window.YOTUVE_SRV || 'https://yotuve.canetloroig.info';
   const LS = (() => { try { return window.localStorage; } catch (e) { return null; } })();
   const get = (k) => { try { return LS && LS.getItem(k); } catch (e) { return null; } };
   const set = (k, v) => { try { LS && LS.setItem(k, v); } catch (e) {} };
@@ -28,7 +28,7 @@
     return Array.from(a, (n) => ALPHA[n % ALPHA.length]).join('');
   }
   const q = new URLSearchParams(location.search);
-  let SRV = (q.get('srv') || get('yv_srv') || DEFAULT_SRV).replace(/\/+$/, '');
+  let SRV = (q.get('srv') || DEFAULT_SRV).replace(/\/+$/, '');
   set('yv_srv', SRV);
   let ID = get('yv_id');
   if (!ID || !/^[a-z0-9]{12}$/.test(ID)) { ID = newId(); set('yv_id', ID); }

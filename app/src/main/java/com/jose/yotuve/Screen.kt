@@ -21,11 +21,11 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Pantalla web vinculada por QR (la página de GitHub Pages, en tele, ordenador o tablet).
- * El móvil busca y saca los enlaces; la web solo los reproduce. Se hablan por un tema privado de ntfy
- * (pub/sub por HTTP): el móvil escribe en "<id>a" y lee "<id>b"; la web al revés.
+ * El móvil busca y saca los enlaces; la web solo los reproduce. Se hablan por un tema privado del puente de
+ * yotuve (carpeta puente/, en tu Debian; pub/sub por HTTP): el móvil escribe en "<id>a" y lee "<id>b"; la web al revés.
  */
 object Screen {
-    private const val DEFAULT_SRV = "https://ntfy.sh"
+    private const val DEFAULT_SRV = "https://yotuve.canetloroig.info"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val plain = "text/plain; charset=utf-8".toMediaType()
     private val http by lazy { Http.client.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).build() }

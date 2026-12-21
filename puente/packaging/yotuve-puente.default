@@ -1,0 +1,16 @@
+# Ajustes del puente de yotuve. Tras cambiarlos: sudo systemctl restart yotuve-puente
+
+# Puerto local. El puente escucha solo en esta máquina (127.0.0.1); tu servidor web
+# (Apache, nginx o Caddy) lo publica con HTTPS en https://yotuve.canetloroig.info
+YOTUVE_PUENTE_PUERTO=8788
+YOTUVE_PUENTE_DIRECCION=127.0.0.1
+
+# Webs que pueden usar el puente (separadas por comas; vacío = cualquiera).
+YOTUVE_PUENTE_ORIGENES=https://kosecanet.github.io
+
+# Detrás de un servidor web: la IP del visitante viene en X-Forwarded-For (solo para limitar mensajes por minuto).
+YOTUVE_PUENTE_PROXY=1
+YOTUVE_PUENTE_POR_MINUTO=240
+YOTUVE_PUENTE_TEMAS=3000
+YOTUVE_PUENTE_ESCUCHAS=600
+YOTUVE_PUENTE_ESCUCHAS_IP=20
