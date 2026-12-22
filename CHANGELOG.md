@@ -8,6 +8,17 @@ La sección de arriba es la de la próxima versión: se usa como notas al public
   adelantaban a los relacionados de verdad con lo que ves. Ahora manda el orden de relevancia de YouTube; las visitas
   y la fecha solo desempatan, y suben los vídeos nuevos de canales que ya ves.
 
+## 22/12/2026 · Toda la app en la pantalla web
+
+- La web vinculada ya no es solo un reproductor: tiene la interfaz completa con el estilo de la app. Inicio con
+  «Seguir viendo» y recomendados, buscador con sugerencias y voz, ficha del vídeo (descripción, comentarios,
+  relacionados), canal, historial y modo música (lista, siguiente/anterior, me gusta/no me gusta, aleatorio,
+  repetir, ambiente y añadir canciones buscando o dictando).
+- El móvil hace todo el trabajo y guarda los datos (historial, posiciones, lista de música); la web pide y muestra.
+  El móvil debe estar encendido, con conexión y con yotuve abierto o en segundo plano; si no responde, la web avisa.
+- Se adapta a tele (se maneja con el mando: flechas, OK y Atrás), ordenador y tablet. Al acabar un vídeo, pasa solo
+  al siguiente relacionado (se puede cancelar o desactivar en Ajustes).
+
 ## 21/12/2026 · Puente propio para la pantalla web (Debian)
 
 - Nueva carpeta `puente/`: servicio para tu Debian (paquete `yotuve-puente_…_all.deb`, un solo archivo de Python,

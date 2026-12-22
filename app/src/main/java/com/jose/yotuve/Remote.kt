@@ -1,0 +1,139 @@
+package com.jose.yotuve
+
+import android.os.Build
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * La interfaz completa de la web: la web pide ("busca esto", "dame el inicio", "pon esta canción") y el móvil
+ * responde con lo que ya sabe hacer. Los datos (historial, lista de música, posiciones) se quedan en el móvil.
+ * Mensaje de la web: {t:"rpc", i:<n>, m:"<método>", a:{…}}; respuesta: {t:"res", i:<n>, ok:true, d:<datos>}.
+ */
+object Remote {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /** Una vídeo pedido desde la web empieza: el móvil cierra el suyo si lo había. */
+    var onRemotePlay: (() -> Unit)? = null
+
+    fun handle(d: JSONObject) {
+        val i = d.optInt("i"); val m = d.optString("m"); val a = d.optJSONObject("a") ?: JSONObject()
+        scope.launch {
+            val res = JSONObject().put("t", "res").put("i", i)
+            try { res.put("ok", true).put("d", run(m, a)) }
+            catch (e: CancellationException) { throw e }
+            catch (e: Throwable) { res.put("ok", false).put("e", (e.message ?: e.javaClass.simpleName).lineSequence().first().take(140)) }
+            Screen.reply(res)
+        }
+    }
+
+    // ---------- Conversión de datos (formato corto para que quepa en pocos mensajes)
+    private fun card(v: Video) = JSONObject().put("id", v.id).put("t", v.title).put("c", v.channel).apply {
+        v.duration?.let { put("d", it) }; v.views?.let { put("v", it) }
+        fmtAgo(v.timestamp)?.let { put("a", it) }
+        Positions.progress(v.id)?.let { put("p", Math.round(it * 100) / 100.0) }
+    }
+    private fun cards(l: List<Video>) = JSONArray().also { a -> l.forEach { a.put(card(it)) } }
+    private fun video(a: JSONObject) = Video(a.getString("id"), a.optString("t"), a.optString("c"),
+        a.optLong("d", -1).takeIf { it >= 0 }, a.optLong("v", -1).takeIf { it >= 0 },
+        "https://i.ytimg.com/vi/${a.getString("id")}/hqdefault.jpg")
+    private fun track(a: JSONObject) = Track(a.getString("id"), a.optString("t"), a.optString("c"), a.optLong("d", -1).takeIf { it >= 0 })
+
+    private fun musicState(): JSONObject {
+        val q = JSONArray()
+        Music.queue.take(300).forEach { t ->
+            q.put(JSONObject().put("id", t.id ?: "").put("t", t.title).put("c", t.artist).apply {
+                t.duration?.let { put("d", it) }; if (t.auto) put("x", 1)
+            })
+        }
+        val r = JSONObject()
+        Music.queue.take(300).forEach { t -> t.id?.let { id -> Music.ratings[id]?.r?.let { v -> if (v != 0) r.put(id, v) } } }
+        return JSONObject().put("q", q).put("i", Music.index).put("on", Music.active).put("sh", Music.shuffle)
+            .put("rp", Music.repeat).put("vibe", Music.vibe).put("r", r).put("st", Music.status ?: "")
+    }
+
+    private suspend fun main(f: () -> Unit) = withContext(Dispatchers.Main) { f() }
+
+    private suspend fun run(m: String, a: JSONObject): Any = when (m) {
+        "ping" -> JSONObject().put("name", Build.MODEL ?: "móvil").put("music", musicState())
+
+        // ----- Inicio, búsqueda, historial
+        "home" -> {
+            val hist = History.list()
+            val items = if (a.optBoolean("cache")) FeedCache.load().takeIf { it.isNotEmpty() } ?: Repo.home(hist).also { FeedCache.save(it) }
+                        else Repo.home(hist).also { FeedCache.save(it) }
+            JSONObject().put("items", cards(items)).put("cont", cards(hist.filter { Positions.get(it.id) > 0 }.take(12)))
+        }
+        "search" -> {
+            val q = a.getString("q"); val start = a.optInt("start", 1)
+            if (start == 1 && a.optBoolean("user", true)) Searches.add(q)
+            JSONObject().put("items", cards(Repo.search(q, 20, start)))
+        }
+        "suggest" -> JSONObject().put("items", JSONArray(Repo.suggestions(a.getString("q")).take(8)))
+        "history" -> JSONObject().put("items", cards(History.list()))
+
+        // ----- Ficha de un vídeo: descripción, comentarios y relacionados
+        "video" -> {
+            val v = video(a)
+            val d = runCatching { Innertube.details(v) }.getOrNull() ?: Repo.detailsFallback(v)
+            val rel = d?.related?.takeIf { it.size >= 5 }?.let { Repo.relatedFrom(it, v) }
+                ?: runCatching { Repo.related(v) }.getOrDefault(emptyList())
+            val avatar = d?.channelId?.let { id -> withTimeoutOrNull(3000) { Repo.channelAvatar(id) } }
+            val o = JSONObject().put("rel", cards(rel.take(24)))
+            if (d != null) {
+                o.put("desc", d.description.take(1500)).put("ch", d.channel)
+                d.likes?.let { o.put("likes", it) }; d.date?.let { o.put("date", it) }; d.views?.let { o.put("views", it) }
+                d.channelUrl?.let { o.put("curl", it) }; d.followers?.let { o.put("fol", it) }
+                d.commentCount?.let { o.put("nc", it) }; avatar?.let { o.put("av", it) }
+                val cs = JSONArray()
+                d.comments.take(20).forEach { c -> cs.put(JSONObject().put("a", c.author).put("x", c.text.take(500)).put("l", c.likes ?: 0).put("tm", c.time)) }
+                o.put("com", cs)
+            }
+            o
+        }
+        "channel" -> {
+            val c = Repo.channel(a.getString("url"), a.optInt("start", 1))
+            JSONObject().put("name", c.name).put("url", c.url).put("av", c.avatar ?: "").put("ban", c.banner ?: "")
+                .put("fol", c.followers ?: 0).put("desc", c.description.take(500)).put("items", cards(c.videos))
+        }
+
+        // ----- Reproducir un vídeo en la pantalla web
+        "play" -> {
+            val v = video(a)
+            History.add(v)
+            main { onRemotePlay?.invoke(); if (Music.active) Music.stop(); PlayerHolder.current()?.pause() }
+            val st = try { Repo.fastStreams(v) } catch (e: CancellationException) { throw e }
+                catch (e: Throwable) { Repo.invalidate(v.id); throw e }
+            Screen.playVideo(v, st, Positions.get(v.id))
+            JSONObject().put("ok", true)
+        }
+
+        // ----- Música
+        "music" -> musicState()
+        "music.search" -> JSONObject().put("items", cards(Innertube.musicSearch(a.getString("q")).map { it.video }.take(25)))
+        "music.add" -> { main { Music.add(track(a)) }; musicState() }
+        "music.playNow" -> {   // al final de la lista, y suena esa
+            main { val t = track(a); val i = Music.queue.indexOfFirst { it.id == t.id }
+                if (i >= 0) Music.playAt(i) else { Music.add(t); Music.playAt(Music.queue.lastIndex) } }
+            delay(300); musicState()
+        }
+        "music.play" -> { main { Music.playAt(a.getInt("i")) }; delay(300); musicState() }
+        "music.next" -> { main { Music.next() }; delay(300); musicState() }
+        "music.prev" -> { main { Music.prev() }; delay(300); musicState() }
+        "music.toggle" -> { main { Music.toggle() }; musicState() }
+        "music.shuffle" -> { main { Music.toggleShuffle() }; musicState() }
+        "music.repeat" -> { main { Music.cycleRepeat() }; musicState() }
+        "music.like" -> { main { Music.like() }; musicState() }
+        "music.dislike" -> { main { Music.dislike() }; delay(300); musicState() }
+        "music.remove" -> { main { Music.remove(a.getInt("i")) }; musicState() }
+        "music.vibe" -> { main { Music.updateVibe(a.optString("v")) }; musicState() }
+        "music.clear" -> { main { Music.clear() }; musicState() }
+        else -> throw IllegalArgumentException("método desconocido: $m")
+    }
+}

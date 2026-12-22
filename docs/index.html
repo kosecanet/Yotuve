@@ -4,49 +4,74 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0F0F0F">
-<title>yotuve · pantalla</title>
+<title>yotuve</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23FF0000'/%3E%3Cpath d='M25 18v28l22-14z' fill='white'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="app.css">
 </head>
 <body class="kind-desktop">
 
-<!-- 1. Vincular: QR -->
+<!-- Vincular: QR -->
 <main id="pair" class="screen">
   <div class="brand"><span class="logo"><svg viewBox="0 0 64 64"><path d="M25 18v28l22-14z"/></svg></span> yotuve</div>
   <div class="pair-body">
     <div class="qr-card"><canvas id="qr" width="10" height="10" aria-label="Código QR"></canvas></div>
     <div class="pair-text">
-      <h1>Usa esta pantalla con tu móvil</h1>
+      <h1>Usa yotuve en esta pantalla</h1>
       <ol>
         <li>Abre <b>yotuve</b> en el móvil.</li>
         <li>Menú <b>⋮</b> → <b>Vincular pantalla</b> y escanea el QR.</li>
-        <li>Elige un vídeo o música: se verá aquí, sin anuncios.</li>
+        <li>Aquí aparece toda la app, sin anuncios; el móvil hace el trabajo.</li>
       </ol>
       <p class="code">Código: <b id="code">····</b></p>
       <p class="status" id="net">Conectando…</p>
     </div>
   </div>
-  <p class="foot">Se adapta solo: tele, ordenador o tablet · <a id="reset" href="#">Generar otro código</a></p>
+  <p class="foot">Se adapta solo: tele, ordenador o tablet · <a id="reset" href="#" data-f>Generar otro código</a></p>
 </main>
 
-<!-- 2. Vinculado, a la espera -->
-<main id="idle" class="screen hidden">
-  <div class="brand"><span class="logo"><svg viewBox="0 0 64 64"><path d="M25 18v28l22-14z"/></svg></span> yotuve</div>
-  <div class="idle-body">
-    <div class="pulse"></div>
-    <h1 id="idle-title">Pantalla vinculada</h1>
-    <p>Elige un vídeo o una canción en el móvil y se reproducirá aquí.</p>
+<!-- La app -->
+<div id="shell" class="hidden">
+  <header id="top">
+    <a id="logo" href="#/" class="brand" data-f><span class="logo"><svg viewBox="0 0 64 64"><path d="M25 18v28l22-14z"/></svg></span><span class="bt">yotuve</span></a>
+    <form id="sform" autocomplete="off">
+      <div class="sbox">
+        <input id="q" type="search" placeholder="Buscar" aria-label="Buscar" enterkeyhint="search" data-f>
+        <button type="button" id="mic" class="hidden" aria-label="Buscar por voz">🎤</button>
+        <button type="submit" aria-label="Buscar" data-f>🔍</button>
+        <ul id="sug" class="hidden"></ul>
+      </div>
+    </form>
+    <nav id="nav">
+      <a href="#/" data-nav="home" data-f>Inicio</a>
+      <a href="#/music" data-nav="music" data-f>Música</a>
+      <a href="#/history" data-nav="history" data-f>Historial</a>
+      <a href="#/config" data-nav="config" data-f>⋮</a>
+    </nav>
+  </header>
+  <div id="offline" class="hidden"></div>
+  <main id="view"></main>
+
+  <!-- Barra de música -->
+  <div id="mbar" class="hidden">
+    <img id="mart" alt="">
+    <div class="mt"><b id="mttl"></b><span id="msub"></span></div>
+    <div class="mb">
+      <button id="m-prev" aria-label="Anterior" data-f>⏮</button>
+      <button id="m-play" class="big" aria-label="Pausa" data-f>❚❚</button>
+      <button id="m-next" aria-label="Siguiente" data-f>⏭</button>
+      <button id="m-like" aria-label="Me gusta" data-f>👍</button>
+    </div>
+    <div id="mprog"><div id="mfill"></div></div>
   </div>
-  <p class="foot"><a id="unlink" href="#">Desvincular</a></p>
-</main>
+</div>
 
-<!-- 3. Reproduciendo -->
-<main id="player" class="screen hidden">
+<!-- Reproductor (se coloca solo: pantalla completa, junto a la ficha o en miniatura) -->
+<section id="player" class="hidden mode-stage">
   <video id="vid" playsinline></video>
   <audio id="aud"></audio>
-  <div id="cover" class="cover hidden"><img id="art" alt=""><div class="eq"><i></i><i></i><i></i><i></i></div></div>
   <div id="spin" class="spin hidden"></div>
   <div id="msg" class="msg hidden"></div>
+  <div id="next" class="nextbox hidden"><div id="next-t"></div><button id="next-x" data-f>Cancelar</button></div>
   <div id="ui" class="ui">
     <div class="top"><div class="ttl" id="ttl"></div><div class="sub" id="sub"></div></div>
     <div class="bottom">
@@ -54,19 +79,21 @@
       <div class="row">
         <span id="tcur">0:00</span>
         <div class="btns">
-          <button id="b-back" aria-label="Atrás 10 segundos">⟲10</button>
-          <button id="b-play" class="big" aria-label="Reproducir o pausar">❚❚</button>
-          <button id="b-fwd" aria-label="Adelante 10 segundos">10⟳</button>
-          <button id="b-fs" aria-label="Pantalla completa">⛶</button>
+          <button id="b-back" aria-label="Atrás 10 segundos" data-f>⟲10</button>
+          <button id="b-play" class="big" aria-label="Reproducir o pausar" data-f>❚❚</button>
+          <button id="b-fwd" aria-label="Adelante 10 segundos" data-f>10⟳</button>
+          <button id="b-fs" aria-label="Pantalla completa" data-f>⛶</button>
+          <button id="b-x" aria-label="Cerrar" data-f>✕</button>
         </div>
         <span id="tdur">0:00</span>
       </div>
     </div>
   </div>
-</main>
+</section>
 
 <script src="config.js"></script>
 <script src="qr.js"></script>
 <script src="app.js"></script>
+<script src="ui.js"></script>
 </body>
 </html>

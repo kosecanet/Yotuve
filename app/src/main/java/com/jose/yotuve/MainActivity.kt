@@ -610,6 +610,7 @@ class MainVM : ViewModel() {
         Screen.onError = { id -> viewModelScope.launch {
             if (Music.active) { Music.status = "La pantalla no pudo reproducir esa canción, paso a la siguiente"; Music.next() }
             else if (current?.id == id) screenFail() } }
+        Remote.onRemotePlay = { viewModelScope.launch { if (current != null) closeVideo() } }
         Screen.onWebReady = { viewModelScope.launch { resendToScreen() } }
         Screen.onUnlinked = { viewModelScope.launch {
             if (Music.active) Music.playAt(Music.index)

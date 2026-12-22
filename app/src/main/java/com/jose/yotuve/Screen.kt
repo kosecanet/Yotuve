@@ -116,6 +116,9 @@ object Screen {
     }
 
     // ---------- Red
+    /** Respuesta a una petición de la web (ver Remote). */
+    fun reply(o: JSONObject) = send(o)
+
     private fun send(o: JSONObject) {
         val i = id ?: return
         val s = o.toString()
@@ -173,6 +176,7 @@ object Screen {
                 val id = lastId
                 if (id != null && Music.active.not()) Positions.save(id, lastPos * 1000, d.optLong("dur") * 1000)
             }
+            "rpc" -> Remote.handle(d)
             "end" -> onEnded?.invoke(d.optString("id"))
             "err" -> onError?.invoke(d.optString("id"))
         }
