@@ -6,3 +6,4 @@ local.properties
 *.iml
 # Generado por GitHub Actions (QuickJS compilado para Android)
 app/src/main/jniLibs/
+*.whl
