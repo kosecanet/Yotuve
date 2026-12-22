@@ -80,7 +80,11 @@ object Screen {
             App.instance.getSystemService(android.net.ConnectivityManager::class.java)
                 .registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
                     private var first = true   // el primer aviso es la red que ya había
-                    override fun onAvailable(network: android.net.Network) { if (first) first = false else if (id != null) listen() }
+                    override fun onAvailable(network: android.net.Network) { 
+                        if (first) { first = false; return }
+                        Repo.forgetLinks(); Music.forgetLinks()
+                        if (id != null) listen()
+                    }
                 })
         }
     }
@@ -247,11 +251,11 @@ object Screen {
     }
 
     /** Acabó o falló en la web. La música sigue desde aquí: así avanza aunque la pantalla de la app esté cerrada. */
-    private fun finished(id: String, error: String?) {
+    fun finished(id: String, error: String?) {
         scope.launch(Dispatchers.Main) {
             when {
                 Music.active -> if (Music.current?.id == id) {
-                    if (error != null) { Music.status = error; Music.skipFailed() }
+                    if (error != null) { if (!Music.retryCurrent()) { Music.status = error; Music.skipFailed() } }
                     else { Music.played(); if (Music.repeat == 2) Music.playAt(Music.index) else Music.next() }
                 }
                 error == null -> onEnded?.invoke(id)

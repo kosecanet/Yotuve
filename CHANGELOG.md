@@ -2,6 +2,15 @@
 
 La sección de arriba es la de la próxima versión: se usa como notas al publicar.
 
+## 22/12/2026 · Web: si YouTube rechaza un vídeo, se reintenta; la música no se para
+
+- Cuando YouTube rechaza el enlace en la pantalla, la web pide otros al móvil (dos veces, de dos maneras) y sigue por
+  donde iba. Con las canciones se reintenta una vez antes de pasar a la siguiente.
+- Al cambiar el móvil de red se descartan los enlaces guardados: van atados a la conexión con la que se pidieron.
+- Si no hay manera, se explica el motivo más habitual, con el detalle del fallo y un botón para abrirlo en YouTube.
+- El aviso de «ha terminado la canción» se repite hasta que el móvil lo recoge, así que la música no se queda parada.
+  Y si no encuentra una canción parecida, sigue con otra del mismo artista.
+
 ## 22/12/2026 · Música: canciones automáticas también en aleatorio y desde la web
 
 - En aleatorio suenan todas sin repetirse y, al acabar, se añaden canciones parecidas (antes no se añadía ninguna).

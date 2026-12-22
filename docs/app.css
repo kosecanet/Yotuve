@@ -232,6 +232,7 @@ body.has-mbar #player.mode-mini{bottom:112px}
 #vid{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
 .spin{position:absolute;left:50%;top:50%;width:56px;height:56px;margin:-28px}
 .msg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:max-content;max-width:86%;text-align:center;background:#111114e6;padding:16px 24px;border-radius:18px}
+.msg:has(a){z-index:3;display:flex;flex-direction:column;gap:14px;align-items:center;max-width:min(86%,560px)}.msg:has(a).hidden{display:none}.mode-mini .msg{font-size:.8em;padding:8px 12px}.mode-mini .msg a,.mode-mini .msg .cm{display:none}.mode-mini .msg:has(a){z-index:auto}
 .ui{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-between;transition:opacity .25s;background:linear-gradient(#0009,#0000 24%,#0000 58%,#000c)}
 #player.mode-stage .ui{background:linear-gradient(#0000 55%,#000c)}
 .ui.off{opacity:0;cursor:none}

@@ -219,7 +219,7 @@ object Music {
         if (repeat != 0 || nextIndex() != null || autoBusy) return
         autoBusy = true
         scope.launch {
-            try { pickRelated()?.let { if (active) { add(it); preloadNext() } } } finally { autoBusy = false }
+            try { pickSafe()?.let { if (active) { add(it); preloadNext() } } } finally { autoBusy = false }
         }
     }
 
@@ -300,6 +300,18 @@ object Music {
      *   los canales «- Topic» de YouTube (grabaciones de estudio)
      * - nunca repite ni añade nada que no te guste
      */
+    private suspend fun pickSafe(): Track? =
+        try { pickRelated() ?: sameArtist() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { runCatching { sameArtist() }.getOrNull() }
+
+    /** Último recurso, para no quedarse en silencio: otra canción del mismo artista. */
+    private suspend fun sameArtist(): Track? {
+        val t = current ?: return null
+        val used = queue.mapNotNull { it.id }.toSet() + ratings.values.filter { it.r == -1 }.map { it.id }
+        val v = Innertube.musicSearch(t.artist.ifBlank { t.title }).map { it.video }
+            .firstOrNull { it.id !in used && (it.duration == null || it.duration in 90..480) && !BAD.containsMatchIn(it.title) } ?: return null
+        return Track(v.id, cleanTitle(v.title), v.channel, v.duration, auto = true)
+    }
+
     private suspend fun pickRelated(): Track? {
         val liked = ratings.values.filter { it.r == 1 }
         val disliked = ratings.values.filter { it.r == -1 }
@@ -452,7 +464,7 @@ object Music {
             // Si ya se estaba buscando, se espera a esa en vez de añadir dos
             var waited = 0; while (autoBusy && waited < 15_000) { delay(200); waited += 200 }
             val ready = nextIndex()
-            val t = if (ready != null) null else (pickRelated() ?: run { delay(2000); pickRelated() })
+            val t = if (ready != null) null else (pickSafe() ?: run { delay(2000); pickSafe() })
             loading = false; status = null
             if (!active) return@launch
             if (ready != null) playAt(ready)
@@ -461,9 +473,25 @@ object Music {
         }
     }
 
+    /** La web no pudo con el enlace de la canción actual: se pide otro, una sola vez. false si ya se intentó. */
+    fun retryCurrent(): Boolean {
+        val i = index; val t = current ?: return false
+        if (t.id == null || !retried.add(t.id)) return false
+        urls.remove(t.id)
+        scope.launch {
+            val src = source(i, retry = true)
+            if (index != i || !active) return@launch
+            if (src != null) startSource(player(), src, i) else { status = "No se pudo \"${t.title}\", paso a la siguiente"; skipFailed() }
+        }
+        return true
+    }
+
+    /** Al cambiar de red, los enlaces preparados ya no valen. */
+    fun forgetLinks() { scope.launch { urls.clear(); preloaded = null; if (active) preloadNext() } }
+
     private var failsInRow = 0
     /** Una canción ha sonado bien: se olvidan los fallos anteriores. */
-    fun played() { failsInRow = 0 }
+    fun played() { failsInRow = 0; current?.id?.let { retried.remove(it) } }
 
     /** La canción actual falló: a la siguiente. Tras 4 fallos seguidos (sin conexión, YouTube caído…) se para. */
     fun skipFailed() {

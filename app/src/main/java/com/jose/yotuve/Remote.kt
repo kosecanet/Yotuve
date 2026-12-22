@@ -122,10 +122,17 @@ object Remote {
             val v = video(a)
             History.add(v)
             main { onRemotePlay?.invoke(); if (Music.active) Music.stop(); PlayerHolder.current()?.pause() }
-            val st = try { Repo.fastStreams(v) } catch (e: CancellationException) { throw e }
+            val retry = a.optInt("retry")   // la web pide otros enlaces: YouTube le ha rechazado los de antes
+            val st = try { if (retry > 0) Repo.webStreams(v, retry) else Repo.fastStreams(v) } catch (e: CancellationException) { throw e }
                 catch (e: Throwable) { Repo.invalidate(v.id); throw e }
-            Screen.playVideo(v, st, Positions.get(v.id))
+            Screen.playVideo(v, st, if (a.has("pos")) (a.optDouble("pos", 0.0) * 1000).toLong().coerceAtLeast(0) else Positions.get(v.id))
             JSONObject().put("ok", true)
+        }
+
+        // Acabó (o falló) lo que sonaba en la web. Como petición, con acuse de recibo: si se perdiera, la música se pararía
+        "ended" -> {
+            Screen.finished(id(a), if (a.optBoolean("err")) "La pantalla no pudo reproducir esa canción, paso a la siguiente" else null)
+            JSONObject()
         }
 
         // ----- Música

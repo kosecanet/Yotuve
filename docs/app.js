@@ -219,7 +219,7 @@
   function stalled() { const now = Date.now(); stalls = stalls.filter((t) => now - t < 60000); stalls.push(now); if (stalls.length >= 2) lower(); }
   function lower() {
     const d = YV.cur, hs = ((d && d.hs) || []).map((x) => x.h).filter((x) => x < curH).sort((a, b) => b - a);
-    if (!hs.length) return;
+    if (!hs.length || d.failed || vid.error || vid.readyState === 0) return;   // sin un solo dato no es lentitud: es que no hay enlace
     autoQ = hs[0]; stalls = [];
     const pos = vid.currentTime; vid.src = pickVideo(d); vid.currentTime = pos; seekT = Date.now();
     emit('quality', curH);
@@ -272,6 +272,7 @@
     $('tcur').textContent = fmt(pos); $('tdur').textContent = fmt(dur);
     YVicon.set($('b-play'), paused ? 'play' : 'pause');
     player.classList.toggle('paused', paused);
+    if (pos > startAt + 8) delete tries[cur.id];   // se ve bien: los fallos anteriores no cuentan
     emit('tick', { pos: pos, dur: dur, paused: paused });
     if (!m.paused && Date.now() - lastSt > 60000) report('st');   // como mucho cada minuto
   }
@@ -285,15 +286,42 @@
   vid.addEventListener('playing', () => { $('spin').classList.add('hidden'); $('msg').classList.add('hidden'); });
   vid.addEventListener('pause', () => { if (YV.cur && !sep) report('st'); });
   aud.addEventListener('pause', () => { if (isMusic()) report('st'); });
-  function onEnd() { const c = YV.cur; if (c) { send({ t: 'end', id: c.id }); emit('ended', c); } }
+  function onEnd() { const c = YV.cur; if (c) { ended(c, false); emit('ended', c); } }
   vid.addEventListener('ended', () => { if (YV.cur && !isMusic()) onEnd(); });
   aud.addEventListener('ended', () => { if (isMusic()) onEnd(); });
+  // YouTube rechaza a veces un enlace: se piden otros al móvil (dos veces, de dos maneras) antes de rendirse
+  const tries = {};
   function onErr(e) {
-    if (!YV.cur || !e.target.getAttribute('src')) return;
-    $('spin').classList.add('hidden');
-    showMsg('No se pudo reproducir aquí. YouTube a veces rechaza el enlace fuera del móvil; prueba otro vídeo.');
-    send({ t: 'err', id: YV.cur.id, m: (e.target.error && e.target.error.code) ? 'media ' + e.target.error.code : 'error' });
-    emit('error', YV.cur);
+    const c = YV.cur, el = e.target; if (!c || c.failed || !el.getAttribute('src')) return;
+    c.failed = true;   // imagen y sonido fallan a la vez: se atiende una sola vez
+    const pos = Math.max(vid.currentTime || 0, startAt), why = detail(el, c);
+    if (isMusic()) { ended(c, true, why); emit('error', c); return; }
+    want = false; try { vid.pause(); aud.pause(); } catch (x) {}
+    const n = tries[c.id] = (tries[c.id] || 0) + 1;
+    if (n > 2) { giveUp(c, why); return; }
+    showMsg('YouTube ha rechazado el enlace. Pido otro al móvil…'); $('spin').classList.add('hidden');
+    YV.rpc('play', { id: c.id, t: c.title || '', c: c.ch || '', pos: Math.floor(pos), retry: n }, 90000)
+      .catch((x) => { if (YV.cur === c) giveUp(c, why + ' · ' + x.message); });
+  }
+  function giveUp(c, why) {
+    delete tries[c.id]; $('spin').classList.add('hidden');
+    showMsg('YouTube no deja ver este vídeo aquí. Lo más habitual es que el móvil y esta pantalla estén en conexiones distintas (por ejemplo, el móvil con datos): prueba con los dos en el mismo wifi.');
+    const m = $('msg'), a = document.createElement('a'), d = document.createElement('div');
+    a.href = 'https://www.youtube.com/watch?v=' + encodeURIComponent(c.id); a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Abrir en YouTube'; a.className = 'btn';
+    a.onclick = (x) => x.stopPropagation(); d.className = 'cm'; d.textContent = 'Detalle: ' + why; m.append(a, d);
+    ended(c, true, why); emit('error', c);
+  }
+  /** Datos del fallo sin nada privado: código, formato, tipo de enlace y si va por IPv4 o IPv6. */
+  function detail(el, c) {
+    let q = new URLSearchParams(); try { q = new URL(el.src).searchParams; } catch (x) {}
+    return [el === vid ? 'imagen' : 'sonido', 'código ' + ((el.error && el.error.code) || '?'), 'formato ' + (q.get('itag') || '?'), q.get('c') || '?',
+      /:/.test(q.get('ip') || '') ? 'IPv6' : 'IPv4', el.error && el.error.message ? el.error.message.slice(0, 80) : ''].filter(Boolean).join(' · ');
+  }
+  /** Fin o fallo de lo que sonaba. Se insiste hasta que el móvil lo recoge; si es una versión antigua de la app, como antes. */
+  function ended(c, err, why) {
+    const old = () => send({ t: err ? 'err' : 'end', id: c.id, m: why || '' });
+    if (!acks) { old(); return; }
+    YV.rpc('ended', { id: c.id, err: !!err }, 120000).catch((e) => { if (/desconocido/.test(e.message)) old(); });
   }
   vid.addEventListener('error', onErr); aud.addEventListener('error', onErr);
 
@@ -313,6 +341,8 @@
     tick();
   }
   function setPlay(on) {
+    const c = YV.cur;
+    if (c && c.failed) { if (on && !isMusic() && !tries[c.id]) { c.failed = false; onErr({ target: vid }); } return; }   // tras un fallo: volver a intentarlo
     if (sep) { want = on; $('msg').classList.add('hidden'); sync(); report('st'); return; }
     const m = master(); if (on) m.play().catch(() => {}); else m.pause();
   }
@@ -333,7 +363,7 @@
     m.currentTime = s; if (sep) { aud.currentTime = s; want = true; sync(); }
   };
   /** Cambiar la calidad máxima en Ajustes: se aplica también a lo que esté puesto. */
-  YV.requality = () => { autoQ = 1080; const d = YV.cur; if (d && sep) { const p = vid.currentTime; vid.src = pickVideo(d); vid.currentTime = p; seekT = Date.now(); } };
+  YV.requality = () => { autoQ = 1080; const d = YV.cur; if (d && sep && !d.failed) { const p = vid.currentTime; vid.src = pickVideo(d); vid.currentTime = p; seekT = Date.now(); } };
   YV.quality = () => curH;
   YV.seekBy = (s) => YV.seekTo((master().currentTime || 0) + s);
   function poke() {

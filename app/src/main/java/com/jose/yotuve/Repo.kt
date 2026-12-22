@@ -482,7 +482,7 @@ object Repo {
         )
     }
 
-    private suspend fun extract(v: Video, maxHeight: Int, fast: Boolean, fmt: String? = null): Pair<Streams, Details> {
+    private suspend fun extract(v: Video, maxHeight: Int, fast: Boolean, fmt: String? = null, clients: String? = null): Pair<Streams, Details> {
         val req = YoutubeDLRequest(v.url).apply {
             addOption("-J")
             // H.264 (avc1) primero: todos los móviles lo decodifican por hardware. AV1/VP9 en muchos
@@ -492,7 +492,7 @@ object Repo {
             addOption("--no-playlist")
         }
         val yt = if (fast) "player_client=android_vr;player_skip=webpage,configs;skip=translated_subs,hls,dash"
-            else "skip=translated_subs,hls,dash"   // solo usamos los enlaces https: sin descargar los manifiestos HLS/DASH
+            else (clients?.let { "player_client=$it;" } ?: "") + "skip=translated_subs,hls,dash"   // solo usamos los enlaces https: sin descargar los manifiestos HLS/DASH
         val j = JSONObject(exec(req, yt = yt, timeoutMs = if (fast) 25_000 else 45_000).out)
         val rf = j.optJSONArray("requested_formats")
         // Todas las calidades H.264 de solo vídeo (144p…1080p) para adaptar la calidad al tamaño
@@ -522,6 +522,26 @@ object Repo {
     }
 
     /** Olvida los enlaces guardados de un vídeo (caducados o que han dado error). */
+    /**
+     * Enlaces nuevos para la pantalla web cuando YouTube le ha rechazado los anteriores. Primero, los mismos pedidos
+     * de cero; si también fallan, un solo fichero con imagen y sonido pedido como navegador (menos calidad, pero el
+     * que menos pegas pone).
+     */
+    suspend fun webStreams(v: Video, attempt: Int): Streams = withContext(Dispatchers.IO) {
+        invalidate(v.id); skipDirectFor(v.id)
+        waitReady()
+        val st = if (attempt <= 1) extract(v, 1080, fast = false).first
+            else extract(v, 720, fast = false, fmt = "b[ext=mp4][protocol^=http]/b[protocol^=http]", clients = "web_embedded,tv,web_safari,mweb").first
+        synchronized(streamsCache) { streamsCache[v.id] = System.currentTimeMillis() to st }
+        st
+    }
+
+    /** Los enlaces de YouTube van atados a la conexión con la que se pidieron: al cambiar de red ya no sirven. */
+    fun forgetLinks() {
+        synchronized(infoCache) { infoCache.clear() }
+        synchronized(streamsCache) { streamsCache.clear() }
+    }
+
     fun invalidate(id: String) {
         synchronized(infoCache) { infoCache.remove(id) }
         synchronized(streamsCache) { streamsCache.remove(id) }
