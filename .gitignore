@@ -7,3 +7,5 @@ local.properties
 # Generado por GitHub Actions (QuickJS compilado para Android)
 app/src/main/jniLibs/
 *.whl
+__pycache__/
+*.pyc

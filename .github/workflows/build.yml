@@ -27,6 +27,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
 
       # Número de versión: compilación + 200 (por encima de las versiones del flujo anterior)
       - name: Número de versión
