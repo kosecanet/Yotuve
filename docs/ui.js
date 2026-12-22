@@ -274,10 +274,17 @@
     const left = h('div', { class: 'mleft', id: 'mleft' }), right = h('div', { class: 'mright', id: 'mright' });
     view.append(h('div', { class: 'music' }, left, right));
     const sin = h('input', { type: 'search', placeholder: 'Añadir canciones: busca o dícelo', id: 'msearch', 'data-f': true });
-    const sres = h('div', { id: 'mres', class: 'mres' });
-    const doS = () => { const q = sin.value.trim(); if (!q) return; sres.replaceChildren(spinner());
-      YV.rpc('music.search', { q: q }, 45000).then((d) => { sres.replaceChildren(); remember(d.items).forEach((c) => sres.append(songRow(c))); if (!d.items.length) sres.append(h('div', { class: 'cm', text: 'Sin resultados' })); })
-        .catch((e) => sres.replaceChildren(errBox(e.message))); };
+    const list = h('div', { class: 'mresl' }), head = h('b', {}); let sn = 0;
+    const sres = h('div', { id: 'mres', class: 'mres hidden', role: 'dialog', 'aria-label': 'Resultados de la búsqueda' },
+      h('div', { class: 'mresh' }, head, h('button', { icon: 'x', 'aria-label': 'Cerrar resultados', title: 'Cerrar (Esc)', 'data-f': true, onclick: () => closeRes() })), list);
+    const doS = () => {
+      const q = sin.value.trim(); if (!q) { closeRes(); return; }
+      const n = ++sn, mine = () => n === sn && t === token;
+      head.textContent = 'Resultados de «' + q + '»'; list.replaceChildren(spinner('Buscando…')); list.scrollTop = 0; openRes();
+      YV.rpc('music.search', { q: q }, 45000).then((d) => { if (!mine()) return; list.replaceChildren(); remember(d.items).forEach((c) => list.append(songRow(c))); if (!d.items.length) list.append(h('div', { class: 'loading', text: 'Sin resultados' })); })
+        .catch((e) => { if (mine()) list.replaceChildren(errBox(e.message, doS)); });
+    };
+    sin.addEventListener('input', () => { if (!sin.value.trim()) closeRes(); });
     sin.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doS(); } });
     const hands = () => { L.hands = Date.now(); };
     right.append(h('div', { id: 'mtabs', class: 'mtabs' }, h('button', { text: 'Tu lista', 'data-f': true, onclick: () => setTab(false) }), h('button', { text: 'Letra', 'data-f': true, onclick: () => setTab(true) })),
@@ -358,6 +365,22 @@
   }
   function setTab(on) { setPref('letra', on ? '1' : '0'); showTab(); if (on && window.innerWidth <= 900) $('mtabs').scrollIntoView({ block: 'start', behavior: 'smooth' }); }
 
+  // Ventana flotante con los resultados: por delante de la lista, desde el buscador hasta el fondo de la pantalla
+  const resOpen = () => { const r = $('mres'); return !!r && !r.classList.contains('hidden'); };
+  function placeRes() {
+    if (!resOpen()) return;
+    const b = document.querySelector('.msb').getBoundingClientRect(), r = $('mres').style;
+    r.left = b.left + 'px'; r.width = b.width + 'px'; r.top = Math.max($('view').getBoundingClientRect().top, b.bottom + 8) + 'px';
+  }
+  function openRes() {
+    const m = document.querySelector('.msb'); $('mres').classList.remove('hidden');
+    if (window.innerHeight - m.getBoundingClientRect().bottom < window.innerHeight * 0.6) m.scrollIntoView({ block: 'start' });   // en pantallas estrechas el buscador queda abajo
+    placeRes();
+  }
+  function closeRes(focus) { if (!resOpen()) return; $('mres').classList.add('hidden'); if (focus) $('msearch').focus({ preventScroll: true }); }
+  window.addEventListener('resize', placeRes); view.addEventListener('scroll', placeRes, { passive: true });
+  document.addEventListener('pointerdown', (e) => { if (resOpen() && !e.target.closest('#mres,.msb')) closeRes(); });
+
   function songRow(c) {
     return h('div', { class: 'song' }, h('img', { src: thumb(c.id), alt: '', loading: 'lazy' }),
       h('div', { class: 'si' }, h('div', { class: 'ct', text: c.t }), h('div', { class: 'cm', text: [c.c, c.d ? YV.fmt(c.d) : ''].filter(Boolean).join(' · ') })),
@@ -368,7 +391,7 @@
     const left = $('mleft'), mq = $('mq'); if (!left || !mq) return;
     const c = mcur(), r = c ? (M.r[c.id] || 0) : 0, mp = YV.cur && YV.cur.mode === 'music';
     fill(left,
-      h('img', { class: 'mcover', src: c ? 'https://i.ytimg.com/vi/' + c.id + '/hqdefault.jpg' : '', alt: '' }),
+      h('div', { class: 'mcover' }, c ? h('img', { src: 'https://i.ytimg.com/vi/' + c.id + '/hqdefault.jpg', alt: '' }) : null),
       h('div', { class: 'mtitle', text: c ? c.t : 'No hay música sonando' }), h('div', { class: 'cm', text: c ? c.c : 'Elige una canción de tu lista o añade otras.' }),
       h('div', { class: 'mprow' }, h('span', { id: 'mcurt', text: '0:00' }),
         h('div', { class: 'mseek', onclick: (e) => { if (!YV.cur || YV.cur.mode !== 'music' || !YV.dur) return; const b = e.currentTarget.getBoundingClientRect(); YV.seekTo((e.clientX - b.left) / b.width * YV.dur); L.hands = 0; } }, h('div', { id: 'mseekf' })),
@@ -469,7 +492,8 @@
   // ---------- Teclado y mando a distancia
   function visible(e) { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; }
   function focusables() {
-    return Array.from(document.querySelectorAll('#shell a[href], #shell button:not(.arr), #shell input, #shell [tabindex="0"], #player.mode-full button')).filter((e) => !e.disabled && visible(e));
+    const inRes = resOpen();   // con los resultados abiertos, el mando no se va a lo de detrás
+    return Array.from(document.querySelectorAll('#shell a[href], #shell button:not(.arr), #shell input, #shell [tabindex="0"], #player.mode-full button')).filter((e) => !e.disabled && visible(e) && (!inRes || e.closest('#mres,.msb')));
   }
   function focusFirst() { const f = focusables().find((e) => e.closest('#view')) || focusables()[0]; if (f) f.focus({ preventScroll: true }); }
   function spatial(dir) {
@@ -492,6 +516,7 @@
     if (!YV.linked() || document.body.classList.contains('in-app') === false) return;
     const t = e.target, typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA');
     const full = mode === 'full' && YV.cur && !player.classList.contains('hidden');
+    if (resOpen() && !full && BACK(e) && !(e.key === 'Backspace' && (typing || !TV))) { e.preventDefault(); closeRes(true); return; }
     if (full) {
       YV.poke(); const k = e.key;
       if (k === ' ' || k === 'Enter' || k === 'MediaPlayPause' || k === 'k') { if (t && t.tagName === 'BUTTON' && k === 'Enter') return; e.preventDefault(); YV.toggle(); }

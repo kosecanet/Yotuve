@@ -66,7 +66,7 @@ ol{margin:0 0 1.4em;padding-left:1.3em;line-height:1.7;color:#cfcfd6}ol b{color:
 
 /* ====== Cabecera ====== */
 #shell{position:fixed;inset:0;display:flex;flex-direction:column}
-#top{display:flex;align-items:center;gap:24px;padding:calc(env(safe-area-inset-top) + 12px) var(--pad) 12px;flex:none;position:relative;z-index:40}
+#top{display:flex;align-items:center;gap:24px;padding:calc(env(safe-area-inset-top) + 12px) var(--pad) 12px;flex:none;position:relative;z-index:70}
 #top .brand,#nav{flex:1 1 0}#nav{justify-content:flex-end}
 #top .brand:focus-visible{flex:0 1 auto}
 #sform{flex:0 1 620px;min-width:0}
@@ -145,8 +145,9 @@ body.has-mbar #view{padding-bottom:124px}
 /* ====== Música ====== */
 .music{display:grid;grid-template-columns:minmax(280px,420px) minmax(0,1fr);gap:clamp(28px,5vw,80px);align-items:start;max-width:1400px;margin:0 auto;padding-top:12px}
 .mleft{display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center;position:sticky;top:0}
-.mcover{width:min(100%,42vh);aspect-ratio:1;object-fit:cover;border-radius:24px;background:var(--card);box-shadow:0 30px 70px #000a}
-.mcover[src=""]{visibility:hidden}
+.mcover{width:min(100%,42vh);aspect-ratio:1;border-radius:24px;overflow:hidden;background:var(--card);box-shadow:0 30px 70px #000a}
+/* La miniatura trae franjas negras arriba y abajo: se amplía lo justo para dejarlas fuera */
+.mcover img{width:100%;height:100%;object-fit:cover;display:block;transform:scale(1.34)}
 .mtitle{font-size:1.5em;font-weight:700;letter-spacing:-.02em;line-height:1.2;margin-top:8px}.mtitle+.cm{margin-top:-8px;font-size:1em}
 .mprow{display:flex;align-items:center;gap:12px;width:min(100%,42vh);color:var(--sub);font-size:.85em;font-variant-numeric:tabular-nums}.mprow span{min-width:2.6em}
 .mseek{flex:1;height:5px;background:#ffffff26;border-radius:6px;position:relative;cursor:pointer}.mseek::before{content:"";position:absolute;inset:-10px 0}#mseekf{height:100%;width:0;background:#fff;border-radius:6px}
@@ -181,6 +182,14 @@ body.has-mbar #view{padding-bottom:124px}
 
 .mqh{display:flex;align-items:center;gap:8px;min-height:44px;margin-bottom:6px;padding-left:8px}.mqh span:first-child{flex:1}
 button.ghost{background:none;color:var(--sub);font-size:.92em}button.ghost:hover{background:#ffffff14;color:#fff}button.ghost .ic{width:1.15em;height:1.15em}
+
+/* Resultados de búsqueda de música: ventana flotante */
+.msb{scroll-margin-top:12px}
+.mres{position:fixed;bottom:16px;z-index:65;display:flex;flex-direction:column;background:#1b1b20;border:1px solid #ffffff1f;border-radius:20px;box-shadow:0 30px 90px #000d,0 0 0 100vmax #0006;overflow:hidden;animation:pop .18s var(--ease)}
+@keyframes pop{from{opacity:0;transform:translateY(-8px)}}
+.mresh{display:flex;align-items:center;gap:12px;padding:8px 8px 8px 20px;border-bottom:1px solid var(--line);flex:none}.mresh b{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mresh button{padding:0;background:#ffffff14}.mresl{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:8px}
+.msb:has(+.mres:not(.hidden)){position:relative;z-index:66}
 
 /* Letra */
 .mtabs{display:flex;gap:6px;margin-bottom:16px;scroll-margin-top:12px}.mtabs button{background:none;color:var(--sub)}.mtabs button:hover{background:#ffffff0f;color:#fff}.mtabs button.on{background:#ffffff1c;color:#fff}

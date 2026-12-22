@@ -2,6 +2,12 @@
 
 La sección de arriba es la de la próxima versión: se usa como notas al publicar.
 
+## 22/12/2026 · Web: resultados de música en ventana flotante
+
+- Al buscar una canción en Música, los resultados salen en una ventana por delante de la lista, hasta el fondo de la
+  pantalla y con su propio desplazamiento. Se cierra con la X, con Esc (o Atrás en la tele) o pulsando fuera.
+- La carátula ya no lleva franjas negras.
+
 ## 22/12/2026 · Web: volumen y letra de las canciones
 
 - Control de volumen con silencio en Música, en la barra de música y en el reproductor de vídeo. Se recuerda, y es solo
