@@ -207,7 +207,7 @@ object Music {
         if (repeat != 0 || shuffle || nextIndex() != null || autoBusy) return
         autoBusy = true
         scope.launch {
-            try { pickRelated()?.let { add(it); preloadNext() } } finally { autoBusy = false }
+            try { pickRelated()?.let { if (active) { add(it); preloadNext() } } } finally { autoBusy = false }
         }
     }
 
@@ -375,12 +375,12 @@ object Music {
             val src = preloaded?.takeIf { it.first == i }?.second ?: source(i)
             preloaded = null
             loading = false
-            if (index != i) return@launch
+            if (index != i || !active) return@launch   // se ha cambiado, parado o vaciado mientras cargaba
             if (src == null) {
                 val t = queue.getOrNull(i)
                 // Un reintento con otro método antes de rendirse
                 val again = if (t?.id != null && retried.add(t.id)) { status = "Reintentando \"${t.title}\"…"; loading = true; source(i, retry = true).also { loading = false } } else null
-                if (index != i) return@launch
+                if (index != i || !active) return@launch
                 if (again == null) { status = "No se pudo \"${t?.title}\"${lastFail?.let { " ($it)" } ?: ""}, paso a la siguiente"; skipFailed(); return@launch }
                 status = null
                 startSource(p, again, i); return@launch

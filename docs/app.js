@@ -305,7 +305,7 @@
       case 'toggle': YV.toggle(); break;
       case 'seek': YV.seekBy(+d.v || 0); break;
       case 'seekto': YV.seekTo(+d.v || 0); break;
-      case 'vol': vid.volume = aud.volume = Math.max(0, Math.min(1, +d.v)); break;
+      case 'vol': YV.setVol(+d.v || 0); break;
       case 'stop': stopPlayback(false); break;
     }
     tick();
@@ -314,6 +314,17 @@
     if (sep) { want = on; $('msg').classList.add('hidden'); sync(); report('st'); return; }
     const m = master(); if (on) m.play().catch(() => {}); else m.pause();
   }
+  // Volumen de esta pantalla (se recuerda). El oído no es lineal: al cuadrado, la mitad del mando suena a la mitad.
+  let vol = parseFloat(get('yvp_vol')); if (!(vol >= 0 && vol <= 1)) vol = 1;
+  let muted = get('yvp_mute') === '1';
+  function applyVol() { vid.volume = aud.volume = vol * vol; vid.muted = aud.muted = muted; emit('vol', { v: muted ? 0 : vol }); }
+  YV.setVol = (v) => { vol = Math.max(0, Math.min(1, v)); muted = false; set('yvp_vol', String(vol)); set('yvp_mute', '0'); applyVol(); };
+  YV.mute = () => { muted = !muted; if (!muted && vol < 0.05) { vol = 0.5; set('yvp_vol', '0.5'); } set('yvp_mute', muted ? '1' : '0'); applyVol(); };
+  YV.vol = () => (muted ? 0 : vol);
+  // En iPhone y iPad el volumen solo se cambia con los botones: ahí no se enseña el mando
+  YV.canVol = (() => { const a = document.createElement('audio'); a.volume = 0.5; return a.volume === 0.5; })();
+  applyVol();
+
   YV.toggle = () => { setPlay(sep ? !want : master().paused); tick(); };
   YV.seekTo = (s) => {
     const m = master(); s = Math.max(0, s); seekT = jumpT = Date.now();

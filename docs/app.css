@@ -148,7 +148,8 @@ body.has-mbar #view{padding-bottom:124px}
 .mcover{width:min(100%,42vh);aspect-ratio:1;object-fit:cover;border-radius:24px;background:var(--card);box-shadow:0 30px 70px #000a}
 .mcover[src=""]{visibility:hidden}
 .mtitle{font-size:1.5em;font-weight:700;letter-spacing:-.02em;line-height:1.2;margin-top:8px}.mtitle+.cm{margin-top:-8px;font-size:1em}
-.mseek{width:min(100%,42vh);height:5px;background:#ffffff26;border-radius:6px;overflow:hidden}#mseekf{height:100%;width:0;background:#fff;border-radius:6px}
+.mprow{display:flex;align-items:center;gap:12px;width:min(100%,42vh);color:var(--sub);font-size:.85em;font-variant-numeric:tabular-nums}.mprow span{min-width:2.6em}
+.mseek{flex:1;height:5px;background:#ffffff26;border-radius:6px;position:relative;cursor:pointer}.mseek::before{content:"";position:absolute;inset:-10px 0}#mseekf{height:100%;width:0;background:#fff;border-radius:6px}
 .mctl{display:flex;align-items:center;gap:10px;justify-content:center}
 .mctl button,.mb button,.song button{background:none;color:#d6d6dc;padding:0;min-width:46px;min-height:46px}
 .mctl button:hover,.mb button:hover,.song button:hover{background:#ffffff14;color:#fff}
@@ -166,6 +167,31 @@ body.has-mbar #view{padding-bottom:124px}
 .qn{width:26px;display:grid;place-items:center;color:var(--sub);font-size:.88em;font-variant-numeric:tabular-nums;flex:none}.qn .ic{color:var(--red);width:20px;height:20px}
 .si{flex:1;min-width:0;color:inherit}
 @media (hover:hover){.kind-desktop .mq .song button{opacity:0}.kind-desktop .mq .song:hover button,.kind-desktop .mq .song button:focus-visible{opacity:1}}
+
+/* Volumen */
+.vol{display:flex;align-items:center;gap:6px;cursor:default}.vol:empty{display:none}
+.vol button,.btns .vol button{background:none;color:#d6d6dc;padding:0;min-width:40px;min-height:40px}.vol button:hover,.btns .vol button:hover{background:#ffffff1f;color:#fff}
+.vol input{-webkit-appearance:none;appearance:none;width:96px;height:24px;margin:0;background:none;cursor:pointer;--v:100%}
+.vol input::-webkit-slider-runnable-track{height:5px;border-radius:9px;background:linear-gradient(90deg,#fff var(--v),#ffffff33 var(--v))}
+.vol input::-moz-range-track{height:5px;border-radius:9px;background:linear-gradient(90deg,#fff var(--v),#ffffff33 var(--v))}
+.vol input::-webkit-slider-thumb{-webkit-appearance:none;width:15px;height:15px;margin-top:-5px;border-radius:50%;background:#fff;box-shadow:0 1px 5px #0008}
+.vol input::-moz-range-thumb{width:15px;height:15px;border:0;border-radius:50%;background:#fff}
+.vol input:focus-visible,.kind-tv .vol input:focus{outline:2px solid #fff;outline-offset:4px;border-radius:99px}
+.mleft .vol{width:min(100%,42vh);padding:0 10px 0 0}.mleft .vol input{flex:1;width:auto;min-width:0}
+
+.mqh{display:flex;align-items:center;gap:8px;min-height:44px;margin-bottom:6px;padding-left:8px}.mqh span:first-child{flex:1}
+button.ghost{background:none;color:var(--sub);font-size:.92em}button.ghost:hover{background:#ffffff14;color:#fff}button.ghost .ic{width:1.15em;height:1.15em}
+
+/* Letra */
+.mtabs{display:flex;gap:6px;margin-bottom:16px;scroll-margin-top:12px}.mtabs button{background:none;color:var(--sub)}.mtabs button:hover{background:#ffffff0f;color:#fff}.mtabs button.on{background:#ffffff1c;color:#fff}
+.lyr{position:relative;height:calc(100vh - 250px);min-height:300px;overflow-y:auto;overscroll-behavior:contain;padding:12px 16px 40% 4px;
+  -webkit-mask-image:linear-gradient(#0000,#000 36px,#000 82%,#0000);mask-image:linear-gradient(#0000,#000 36px,#000 82%,#0000)}
+.ly{margin:0;padding:.32em 0;font-size:clamp(20px,2.7vmin + 4px,46px);font-weight:700;letter-spacing:-.02em;line-height:1.25;color:#ffffff4d;cursor:pointer;transition:color .3s}
+.ly:hover{color:#ffffffa6}.ly.on{color:#fff}
+.lytx{white-space:pre-wrap;font-size:1.2em;line-height:1.75;color:#e2e2e8;padding-top:24px}
+.lyr>.cm{padding-top:48px;font-size:1.05em}
+.lyrf{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:44px}
+.lyrt{display:flex;align-items:center;gap:8px}.lyrt button{min-width:36px;min-height:36px;padding:0;font-size:1.1em}.lyrt span+button+span{min-width:5.6em;text-align:center}
 
 /* Barra de música: flotante */
 #mbar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom));width:min(760px,calc(100% - 24px));z-index:55;display:flex;align-items:center;gap:14px;
@@ -234,7 +260,8 @@ body.has-mbar #player.mode-mini{bottom:112px}
   .grid{gap:24px}.hrow{gap:14px}.hrow .card{flex-basis:236px}
   .stage,#player{border-radius:12px}.wt{font-size:1.25em}
   .btns{gap:4px}.btns button{min-width:40px;min-height:40px}#ui .row>span{min-width:3em}.bottom{padding:0 12px 10px}
-  #m-prev,#m-like{display:none}
+  #m-prev,#m-like,#mbar .vol,.btns .vol input{display:none}
+  .lyr{height:62vh}
   .chead{align-items:flex-start}.av.big{width:64px;height:64px}
   .pair-body{flex-direction:column;justify-content:flex-start}
 }

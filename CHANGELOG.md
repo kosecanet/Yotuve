@@ -2,6 +2,15 @@
 
 La sección de arriba es la de la próxima versión: se usa como notas al publicar.
 
+## 22/12/2026 · Web: volumen y letra de las canciones
+
+- Control de volumen con silencio en Música, en la barra de música y en el reproductor de vídeo. Se recuerda, y es solo
+  de esa pantalla: no toca el del móvil. Tecla M para silenciar.
+- Letra de la canción en Música, pestaña «Letra» o el botón del micrófono. Si trae tiempos, resalta el verso que suena y
+  al pulsar uno salta a él; si va desfasada se ajusta con − y +. Las letras son de LRCLIB (gratuito, sin cuenta).
+- «Vaciar lista» en Música, con confirmación (vacía la misma lista que ves en el móvil).
+- La barra de avance de la música ya se puede pulsar para saltar, y muestra los tiempos.
+
 ## 22/12/2026 · Web sin saltos, móvil bloqueado y recomendados rehechos
 
 Pantalla web

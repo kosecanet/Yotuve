@@ -147,6 +147,7 @@ object Remote {
         "music.dislike" -> { main { Music.dislike() }; delay(300); musicState() }
         "music.remove" -> { main { Music.remove(a.getInt("i")) }; musicState() }
         "music.vibe" -> { main { Music.updateVibe(a.optString("v").take(200)) }; musicState() }
+        "lyrics" -> Lyrics.find(track(a), a.optDouble("d", 0.0).takeIf { it > 0 })
         "music.clear" -> { main { Music.clear() }; musicState() }
         else -> throw IllegalArgumentException("método desconocido: $m")
     }
