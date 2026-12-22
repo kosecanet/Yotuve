@@ -146,38 +146,83 @@ object Innertube {
         load("android_vr", Cli("ANDROID_VR", 28, "1.65.10", "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; " +
             "Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip", "Oculus", "Quest 3", 32, "Android", "12L"))
     }
+    /** El que usa hoy yt-dlp cuando no hay JavaScript: da los enlaces ya listos si se le presenta una visita. */
+    private val vision: Cli by lazy {
+        load("visionos", Cli("VISIONOS", 101, "1.02", "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 " +
+            "(KHTML, like Gecko) Version/26.0 Safari/605.1.15", "Apple", "RealityDevice17,1", null, "visionOS", "26.5.23O471"))
+    }
     /** Lee ya los datos de los clientes (abre el fichero de yt-dlp una sola vez, al iniciar). */
-    fun init() { vr }
+    fun init() { vision; vr }
 
-    /** Motivo por el que falló el último intento directo (para el medidor del menú). */
-    @Volatile var why = ""
-    /** Cliente que dio los enlaces la última vez (para el medidor del menú). */
-    @Volatile var client = ""
+    /** Resultado de pedir los enlaces directamente: [st] null si no los dio, y entonces [why] dice por qué. */
+    class Direct(val st: Streams?, val why: String = "", val client: String = "") {
+        /** YouTube ha dicho que no a este vídeo (no es un fallo de red). */
+        val refused get() = st == null && why.startsWith("estado")
+    }
+
+    // Si YouTube deja de aceptar las peticiones directas, se descansa un rato en vez de perder tiempo en cada vídeo
+    private var refused = 0; private var broken = 0
+    @Volatile private var restUntil = 0L
+    val directResting get() = System.currentTimeMillis() < restUntil
+    private fun rest(min: Long) { refused = 0; broken = 0; restUntil = System.currentTimeMillis() + min * 60_000 }
+    /** Un enlace directo no se dejó reproducir: con tres, se descansa una hora. */
+    @Synchronized fun linkFailed() { if (++broken >= 3) rest(60) }
+    /** Un enlace directo ha sonado bien. */
+    @Synchronized fun linkWorked() { broken = 0 }
+    /** Red nueva: puede que aquí sí. */
+    @Synchronized fun networkChanged() { YtVisit.forget(); refused = 0; broken = 0; restUntil = 0 }
+    @Synchronized private fun noteRefused() { if (++refused >= 4) rest(20) }
 
     /**
-     * Enlaces para reproducir pedidos directamente a YouTube (una petición HTTP, sin Python) con el cliente
-     * android_vr. null si no da enlaces para ese vídeo (entonces se usa yt-dlp).
+     * Enlaces para reproducir pedidos directamente a YouTube (una petición HTTP, sin Python). null si no da
+     * enlaces para ese vídeo (entonces se usa yt-dlp).
      */
-    suspend fun streams(v: Video, maxHeight: Int): Streams? = streamsWith(vr, v, maxHeight)?.also { client = "vr" }
+    suspend fun streams(v: Video, maxHeight: Int): Direct {
+        if (directResting) return Direct(null, "estado en pausa")
+        val t0 = System.currentTimeMillis()
+        val visit = visit()
+        fun ok(st: Streams, who: String): Direct { synchronized(this) { refused = 0 }; return Direct(st, "", who) }
+        val (st, why) = streamsWith(vision, v, maxHeight, visit)
+        if (st != null) return ok(st, "visionos")
+        // Pide sesión con una visita que ya tiene un rato: se abre otra y se prueba una vez más
+        if ("LOGIN" in why && "edad" !in why && visit != null && visit.age > 10 * 60_000)
+            streamsWith(vision, v, maxHeight, visit(60_000)).first?.let { return ok(it, "visionos (visita nueva)") }
+        // El otro cliente, solo si no ha sido un «no» y queda tiempo
+        if ("estado" !in why && System.currentTimeMillis() - t0 < 2500)
+            streamsWith(vr, v, maxHeight, visit).first?.let { return ok(it, "vr") }
+        if ("LOGIN" in why && "edad" !in why) noteRefused()
+        return Direct(null, why + if (visit == null) " sin visita" else "")
+    }
 
-    private suspend fun streamsWith(c: Cli, v: Video, maxHeight: Int): Streams? = withContext(Dispatchers.IO) {
-        why = ""
+    /** La visita, sin esperar más de 2,5 s a que se abra (sigue abriéndose para el siguiente vídeo). */
+    private suspend fun visit(maxAge: Long? = null): YtVisit.Visit? {
+        val job = App.instance.scope.async { if (maxAge != null) YtVisit.get(maxAge) else YtVisit.get() }
+        return kotlinx.coroutines.withTimeoutOrNull(2500) { job.await() }
+    }
+
+    private suspend fun streamsWith(c: Cli, v: Video, maxHeight: Int, visit: YtVisit.Visit?): Pair<Streams?, String> = withContext(Dispatchers.IO) {
+        var why = ""
         val cl = JSONObject().put("clientName", c.name).put("clientVersion", c.version)
             .put("deviceMake", c.make).put("deviceModel", c.model)
             .put("userAgent", c.ua).put("osName", c.os).put("osVersion", c.osVersion)
-            .put("hl", lang()).put("gl", country())
+            .put("hl", lang()).put("timeZone", "UTC").put("utcOffsetMinutes", 0)
         c.sdk?.let { cl.put("androidSdkVersion", it) }
         val body = JSONObject().put("context", JSONObject().put("client", cl))
             .put("videoId", v.id).put("contentCheckOk", true).put("racyCheckOk", true)
+            .put("playbackContext", JSONObject().put("contentPlaybackContext", JSONObject().put("html5Preference", "HTML5_PREF_WANTS")))
         val j = JSONObject(try {
             Http.post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", body.toString(), mapOf(
                 "User-Agent" to c.ua, "X-YouTube-Client-Name" to c.id.toString(), "X-YouTube-Client-Version" to c.version,
-                "Origin" to "https://www.youtube.com"), readTimeoutMs = 7000)
+                "Origin" to "https://www.youtube.com") + (visit?.let { mapOf("X-Goog-Visitor-Id" to it.id, "Cookie" to it.cookies) } ?: emptyMap()),
+                readTimeoutMs = 5000)
         } catch (e: kotlinx.coroutines.CancellationException) { throw e
-        } catch (e: Exception) { why = e.message?.take(40) ?: e.javaClass.simpleName; return@withContext null })
-        val ps = j.optJSONObject("playabilityStatus")?.optString("status")
-        if (ps != "OK") { why = "estado $ps"; return@withContext null }
-        val sd = j.optJSONObject("streamingData") ?: run { why = "sin streamingData"; return@withContext null }
+        } catch (e: Exception) { why = e.message?.take(40) ?: e.javaClass.simpleName; return@withContext null to why })
+        val play = j.optJSONObject("playabilityStatus"); val ps = play?.optString("status")
+        if (ps != "OK") {
+            val age = Regex("(?i)\\bage\\b|\\bedad\\b").containsMatchIn(play?.optString("reason") ?: "")
+            why = "estado $ps" + if (age) " (edad)" else ""; return@withContext null to why
+        }
+        val sd = j.optJSONObject("streamingData") ?: run { why = "sin streamingData"; return@withContext null to why }
         fun list(a: JSONArray?) = (0 until (a?.length() ?: 0)).map { a!!.getJSONObject(it) }.filter { it.has("url") }
         val adaptive = list(sd.optJSONArray("adaptiveFormats"))
         if (adaptive.isEmpty()) why = "formatos sin url"
@@ -185,13 +230,16 @@ object Innertube {
             .groupBy { it.optInt("height") }
             .map { (h, l) -> VFormat(h, l.maxBy { it.optLong("bitrate") }.getString("url")) }
             .sortedBy { it.height }
-        val audio = adaptive.filter { it.optString("mimeType").startsWith("audio/mp4") }.maxByOrNull { it.optLong("bitrate") }
+        // Con varios idiomas, el original (no un doblaje); y sin la versión con el volumen comprimido
+        val mp4a = adaptive.filter { it.optString("mimeType").startsWith("audio/mp4") }
+        val audio = mp4a.filter { it.optJSONObject("audioTrack")?.optBoolean("audioIsDefault") != false && !it.optBoolean("isDrc") }
+            .ifEmpty { mp4a }.maxByOrNull { it.optLong("bitrate") }
         if (videos.isNotEmpty() && audio != null)
             return@withContext Streams(videos.last().url, audio.getString("url"), v.title, videos, c.ua,
-                dash = runCatching { dashManifest(adaptive, maxHeight) }.getOrNull())
+                dash = runCatching { dashManifest(adaptive, maxHeight) }.getOrNull()) to ""
         // Solo calidad básica (vídeo+audio juntos, 360p): sirve para empezar ya; luego se sube de calidad
-        val prog = list(sd.optJSONArray("formats")).maxByOrNull { it.optInt("height") } ?: return@withContext null
-        Streams(prog.getString("url"), null, v.title, emptyList(), c.ua)
+        val prog = list(sd.optJSONArray("formats")).maxByOrNull { it.optInt("height") } ?: return@withContext null to why
+        Streams(prog.getString("url"), null, v.title, emptyList(), c.ua) to ""
     }
 
     /**

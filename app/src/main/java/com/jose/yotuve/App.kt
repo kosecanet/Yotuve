@@ -28,7 +28,7 @@ class App : Application() {
         // Deja abierta la conexión con YouTube (DNS + cifrado): el primer vídeo arranca antes
         Music.load()     // la lista ya está cargada aunque quien la pida sea el coche o la pantalla web
         Screen.init()
-        scope.launch(kotlinx.coroutines.Dispatchers.IO) { Http.warmUp(); runCatching { Innertube.init() } }
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) { Http.warmUp(); runCatching { Innertube.init() }; YtVisit.get() }
         scope.launch {
             try {
                 YoutubeDL.getInstance().init(this@App)

@@ -27,6 +27,13 @@ object Remote {
     /** Un vídeo pedido desde la web empieza: el móvil cierra el suyo si lo había. */
     var onRemotePlay: (() -> Unit)? = null
 
+    private var ahead: kotlinx.coroutines.Job? = null
+    /** Enlaces por adelantado de lo que probablemente se va a abrir (solo con wifi; una petición pequeña por vídeo). */
+    private fun prefetch(list: List<Video>) {
+        if (!Repo.unmetered()) return
+        ahead?.cancel(); ahead = scope.launch { list.forEach { Repo.prefetchLinks(it) } }
+    }
+
     fun handle(d: JSONObject) {
         val i = d.optInt("i"); val s = d.optString("s")
         // Acuse de recibo: si no le llega, la web repite la petición (con el mismo número: aquí no se hace dos veces)
@@ -82,12 +89,13 @@ object Remote {
             val hist = History.list()
             val items = if (a.optBoolean("cache")) FeedCache.load().takeIf { it.isNotEmpty() } ?: Repo.home(hist).also { FeedCache.save(it) }
                         else Repo.home(hist).also { FeedCache.save(it) }
+            prefetch(items.take(4))
             JSONObject().put("items", cards(items)).put("cont", cards(hist.filter { Positions.get(it.id) > 0 }.take(12)))
         }
         "search" -> {
             val q = a.getString("q").take(200); val start = a.optInt("start", 1).coerceIn(1, 1000)
             if (start == 1 && a.optBoolean("user", true)) Searches.add(q)
-            JSONObject().put("items", cards(Repo.search(q, 20, start)))
+            JSONObject().put("items", cards(Repo.search(q, 20, start).also { if (start == 1) prefetch(it.take(3)) }))
         }
         "suggest" -> JSONObject().put("items", JSONArray(Repo.suggestions(a.getString("q").take(200)).take(8)))
         "history" -> JSONObject().put("items", cards(History.list()))
@@ -99,6 +107,7 @@ object Remote {
             val rel = d?.related?.takeIf { it.size >= 5 }?.let { Repo.relatedFrom(it, v) }
                 ?: runCatching { Repo.related(v) }.getOrDefault(emptyList())
             val avatar = d?.channelId?.let { id -> withTimeoutOrNull(3000) { Repo.channelAvatar(id) } }
+            prefetch(rel.take(1))   // el que sigue solo al acabar
             val o = JSONObject().put("rel", cards(rel.take(24)))
             if (d != null) {
                 o.put("desc", d.description.take(1500)).put("ch", d.channel)
@@ -126,7 +135,13 @@ object Remote {
             val st = try { if (retry > 0) Repo.webStreams(v, retry) else Repo.fastStreams(v) } catch (e: CancellationException) { throw e }
                 catch (e: Throwable) { Repo.invalidate(v.id); throw e }
             Screen.playVideo(v, st, if (a.has("pos")) (a.optDouble("pos", 0.0) * 1000).toLong().coerceAtLeast(0) else Positions.get(v.id))
-            JSONObject().put("ok", true)
+            JSONObject().put("ok", true).put("how", Diag.links)
+        }
+        // El ratón (o el mando) está sobre un vídeo: se van pidiendo los enlaces. Con «now» ya se ha pulsado
+        "warm" -> {
+            val v = video(a)
+            if (a.optBoolean("now")) runCatching { Repo.fastStreams(v) } else Repo.prefetchLinks(v)
+            JSONObject()
         }
 
         // Acabó (o falló) lo que sonaba en la web. Como petición, con acuse de recibo: si se perdiera, la música se pararía

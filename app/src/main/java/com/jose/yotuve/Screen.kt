@@ -65,7 +65,7 @@ object Screen {
     }
 
     /** Todo lo que se manda sale por aquí de uno en uno: así llega en orden (un «para» no adelanta a un «reproduce»). */
-    private class Out(val to: String, val body: String, val at: Long)
+    private class Out(val to: String, val parts: List<String>, val at: Long)
     private val outbox = kotlinx.coroutines.channels.Channel<Out>(kotlinx.coroutines.channels.Channel.UNLIMITED)
     private val seq = java.util.concurrent.atomic.AtomicInteger()   // varias respuestas se envían a la vez
 
@@ -137,7 +137,8 @@ object Screen {
             .put("ch", v.channel).put("pos", posMs / 1000.0).put("v", st.video).put("thumb", v.thumb)
         st.audio?.let { o.put("a", it) }
         if (st.audio != null && st.videos.isNotEmpty()) {
-            val a = JSONArray(); st.videos.forEach { a.put(JSONObject().put("h", it.height).put("u", it.url)) }
+            // Las muy pequeñas no se usan en una pantalla: sin ellas el mensaje pesa menos y llega antes
+            val a = JSONArray(); st.videos.filter { it.height >= 360 }.ifEmpty { st.videos }.forEach { a.put(JSONObject().put("h", it.height).put("u", it.url)) }
             o.put("hs", a)
         }
         send(o)
@@ -173,19 +174,24 @@ object Screen {
         val i = to ?: return
         val s = o.toString()
         val now = clock()
-        if (s.length <= 2800) { outbox.trySend(Out(i, s, now)); return }
+        if (s.length <= 2800) { outbox.trySend(Out(i, listOf(s), now)); return }
         // El servicio limita cada mensaje a 4 KB: los enlaces de YouTube son largos, se parten en trozos
         val m = seq.incrementAndGet().toString() + System.currentTimeMillis().toString(36)
         val parts = s.chunked(2400)
-        parts.forEachIndexed { k, p -> outbox.trySend(Out(i, JSONObject().put("p", m).put("i", k).put("n", parts.size).put("d", p).toString(), now)) }
+        outbox.trySend(Out(i, parts.mapIndexed { k, p -> JSONObject().put("p", m).put("i", k).put("n", parts.size).put("d", p).toString() }, now))
     }
 
     /** Entrega un mensaje; si falla la red o el puente pide calma, insiste. Lo que lleva 40 s esperando ya no sirve. */
-    private suspend fun deliver(m: Out) {
+    private suspend fun deliver(m: Out) = kotlinx.coroutines.coroutineScope {
+        // Los trozos de un mensaje van a la vez (la web los junta por su número); los mensajes, de uno en uno
+        m.parts.chunked(6).forEach { some -> some.map { launch { post(m, it) } }.forEach { it.join() } }
+    }
+
+    private suspend fun post(m: Out, body: String) {
         for (pause in longArrayOf(400, 1500, 4000, 0)) {
             if (clock() - m.at > 40_000) return
             val code = runCatching {
-                http.newCall(Request.Builder().url("$SRV/${m.to}a").post(m.body.toRequestBody(plain)).build()).execute().use { it.code }
+                http.newCall(Request.Builder().url("$SRV/${m.to}a").post(body.toRequestBody(plain)).build()).execute().use { it.code }
             }.getOrDefault(0)
             if (code in 200..299 || code == 403 || code == 404 || code == 413) return
             delay(pause)
@@ -237,7 +243,7 @@ object Screen {
                 val vid = d.optString("id").takeIf(Safe::videoId); val pos = d.optLong("pos")
                 // Lo visto en la web también cuenta para los recomendados
                 if (vid != null && vid == lastId && !Music.active && pos - lastPos in 1..90) WatchTime.add(vid, (pos - lastPos).toInt())
-                if (vid != null) lastId = vid
+                if (vid != null) { lastId = vid; if (pos > lastPos) Repo.linkWorked(vid) }
                 lastPos = pos
                 paused = !d.optBoolean("playing", true)
                 val id = lastId

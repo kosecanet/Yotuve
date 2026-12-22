@@ -43,7 +43,19 @@
         c.d ? h('span', { class: 'dur', text: YV.fmt(c.d) }) : null,
         c.p ? h('div', { class: 'prog' }, h('i', { style: 'width:' + Math.round(c.p * 100) + '%' })) : null),
       h('div', { class: 'ci' }, h('div', { class: 'ct', text: c.t }), c.c ? h('div', { class: 'cm', text: c.c }) : null, meta ? h('div', { class: 'cm', text: meta }) : null));
+    // Antes de pulsar: el móvil va pidiendo los enlaces mientras se apunta, y desde que se aprieta el botón
+    let tm = 0; const soon = (ms) => () => { clearTimeout(tm); tm = setTimeout(() => warm(c, false), ms); }, no = () => clearTimeout(tm);
+    a.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') soon(150)(); }); a.addEventListener('pointerleave', no);
+    a.addEventListener('focus', soon(500)); a.addEventListener('blur', no);
+    a.addEventListener('pointerdown', (e) => { if (!e.button && e.pointerType === 'mouse') { no(); warm(c, true); } });
     return a;
+  }
+  const warmed = {}; let canWarm = true;
+  function warm(c, now) {
+    const lv = now ? 2 : 1, w = warmed[c.id];
+    if (!canWarm || (w && w.lv >= lv && Date.now() - w.at < 36e5) || (YV.cur && YV.cur.id === c.id)) return;
+    warmed[c.id] = { lv: lv, at: Date.now() };
+    YV.rpc('warm', { id: c.id, t: c.t, c: c.c, now: now }, 40000).catch((e) => { if (/desconocido/.test(e.message)) canWarm = false; });
   }
   function grid(list) { const g = h('div', { class: 'grid' }); remember(list).forEach((c) => g.append(card(c))); return g; }
   // Fila que se desliza: sin barra, con flechas que aparecen solo si hay más hacia ese lado
@@ -182,9 +194,10 @@
     info.append(h('h1', { class: 'wt', text: c.t || (YV.cur && YV.cur.id === id ? YV.cur.title : '') }));
     const playing = YV.cur && YV.cur.id === id && YV.cur.mode !== 'music';
     if (!playing) {
+      YV.clock = { id: id, t0: Date.now(), how: '' };
       const fail = (m) => { if (t === token && !(YV.cur && YV.cur.id === id)) stage.replaceChildren(h('div', { class: 'stage-ph' }, errBox('No se pudo reproducir: ' + m, () => render()))); };
       const say = () => { const x = stage.querySelector('.loading div:last-child'); if (x) x.textContent = 'El móvil está preparando el vídeo…'; };
-      YV.rpc('play', c, 90000, say).then(() => setTimeout(() => fail('los enlaces no han llegado.'), 12000)).catch((e) => fail(e.message));
+      YV.rpc('play', c, 90000, say).then((r) => { if (r && r.how && YV.clock && YV.clock.id === id) { YV.clock.how = r.how; YV.clock.links = Date.now(); } setTimeout(() => fail('los enlaces no han llegado.'), 12000); }).catch((e) => fail(e.message));
     }
     YV.rpc('video', c, 60000).then((d) => {
       if (t !== token) return;
@@ -260,6 +273,7 @@
       h('p', { text: 'Pantalla vinculada con ' + (YV.phone || 'tu móvil') + ' (' + ({ tv: 'tele', desktop: 'ordenador', tablet: 'tablet', phone: 'móvil' }[YV.kind]) + ').' }),
       h('p', { class: 'cm', text: 'Todo lo que ves viene del móvil: debe estar encendido y con conexión; puede estar bloqueado. El historial y la lista de música se quedan en el móvil.' }),
       tog('autonext', 'Reproducir el siguiente al acabar', '1'), quality(),
+      YV.last ? h('p', { class: 'cm', text: 'Último vídeo: ' + YV.last }) : null,
       h('div', null, h('button', { class: 'danger', text: 'Desvincular esta pantalla', 'data-f': true, onclick: () => { if (confirm('¿Desvincular esta pantalla?')) YV.unlink(); } }))));
   }
 

@@ -380,14 +380,31 @@ object Repo {
     private val streamsCache = Lru<String, Pair<Long, Streams>>(150)
     /** Vídeos cuyo enlace directo falló dos veces seguidas al reproducirse: solo para esos se usa yt-dlp. */
     private val noDirect = HashSet<String>()
-    fun skipDirectFor(id: String) { synchronized(noDirect) { noDirect += id } }
+    fun skipDirectFor(id: String) {
+        if (synchronized(noDirect) { noDirect.add(id) } && synchronized(fromDirect) { fromDirect.remove(id) }) Innertube.linkFailed()
+    }
+    /** Vídeos cuyos enlaces en uso vienen de la petición directa. */
+    private val fromDirect = HashSet<String>()
+    /** Ya se está viendo: el enlace era bueno. */
+    fun linkWorked(id: String) { if (synchronized(fromDirect) { id in fromDirect }) Innertube.linkWorked() }
+
+    /** Peticiones de enlaces en marcha: si al tocar ya se empezaron a pedir, al abrir se espera a esas mismas. */
+    private val inFlight = HashMap<String, kotlinx.coroutines.Deferred<Streams>>()
 
     /**
      * SOLO los enlaces para reproducir, lo más rápido posible (lo primero que se necesita):
      * 1) petición directa a YouTube por HTTP (cliente android_vr, sin Python): ~0,5 s
      * 2) si falla, yt-dlp en modo rápido; 3) si falla, yt-dlp completo (y otros clientes).
      */
-    suspend fun fastStreams(v: Video, maxHeight: Int = 1080): Streams = withContext(Dispatchers.IO) {
+    suspend fun fastStreams(v: Video, maxHeight: Int = 1080): Streams {
+        val job = synchronized(inFlight) {
+            inFlight[v.id]?.takeIf { it.isActive } ?: App.instance.scope.async { findStreams(v, maxHeight) }.also { inFlight[v.id] = it }
+        }
+        try { return job.await() }
+        finally { if (job.isCompleted) synchronized(inFlight) { if (inFlight[v.id] === job) inFlight.remove(v.id) } }
+    }
+
+    private suspend fun findStreams(v: Video, maxHeight: Int): Streams = withContext(Dispatchers.IO) {
         val t0 = System.currentTimeMillis()
         synchronized(streamsCache) { streamsCache[v.id] }?.let { (t, st) ->
             if (System.currentTimeMillis() - t < 3 * 3600_000L) { Diag.links = "enlaces: ya listos"; return@withContext st }
@@ -395,19 +412,18 @@ object Repo {
         synchronized(infoCache) { infoCache[v.id] }?.let { (t, r) ->
             if (System.currentTimeMillis() - t < 3 * 3600_000L) { Diag.links = "enlaces: ya listos"; return@withContext r.first }
         }
-        Innertube.why = ""
-        val direct = if (synchronized(noDirect) { v.id !in noDirect })
-            try { Innertube.streams(v, maxHeight) }
-            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Innertube.why = e.javaClass.simpleName; null }
-        else null
+        val d = if (synchronized(noDirect) { v.id in noDirect }) Innertube.Direct(null, "no vale para este vídeo")
+            else try { Innertube.streams(v, maxHeight) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Innertube.Direct(null, e.javaClass.simpleName) }
+        val direct = d.st
         val tDirect = System.currentTimeMillis() - t0
-        var how = if (direct != null) "directo ${Innertube.client} ${fmtSec(tDirect)}" else "directo falló (${Innertube.why.ifBlank { "?" }}, ${fmtSec(tDirect)})"
+        var how = if (direct != null) "directo ${d.client} ${fmtSec(tDirect)}" else "directo falló (${d.why.ifBlank { "?" }}, ${fmtSec(tDirect)})"
         val st = direct ?: run {
             waitReady()
             val t1 = System.currentTimeMillis()
             // Si YouTube ya dijo que android_vr no vale para este vídeo (pide sesión), el modo rápido de yt-dlp
             // usa ese mismo cliente y fallaría igual: se salta y se va directo a la extracción completa.
-            val vrRefused = Innertube.why.contains("estado")
+            val vrRefused = d.refused
             val fast = if (vrRefused) null else try { extract(v, maxHeight, fast = true) }
                 catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (_: Exception) { null }
@@ -415,16 +431,24 @@ object Repo {
             (fast ?: extract(v, maxHeight, fast = false).also { how += " ${fmtSec(System.currentTimeMillis() - t1)}" }).first
         }
         synchronized(streamsCache) { streamsCache[v.id] = System.currentTimeMillis() to st }
+        synchronized(fromDirect) { if (direct != null) fromDirect += v.id else fromDirect -= v.id }
         Diag.links = "enlaces: $how"
         st
     }
 
+    /** ¿Wifi (o una red sin límite de datos)? */
+    fun unmetered() = runCatching {
+        !App.instance.getSystemService(android.net.ConnectivityManager::class.java).isActiveNetworkMetered
+    }.getOrDefault(false)
+
     /** Precarga solo los enlaces (una petición pequeña por HTTP); nunca lanza yt-dlp ni descarga vídeo. */
     suspend fun prefetchLinks(v: Video) = withContext(Dispatchers.IO) {
         if (synchronized(streamsCache) { streamsCache[v.id] } != null) return@withContext
-        if (synchronized(noDirect) { v.id in noDirect }) return@withContext
-        val st = runCatching { Innertube.streams(v, 1080) }.getOrNull() ?: return@withContext
+        if (synchronized(noDirect) { v.id in noDirect } || Innertube.directResting) return@withContext
+        if (synchronized(inFlight) { inFlight[v.id]?.isActive == true }) return@withContext
+        val st = runCatching { Innertube.streams(v, 1080).st }.getOrNull() ?: return@withContext
         synchronized(streamsCache) { streamsCache[v.id] = System.currentTimeMillis() to st }
+        synchronized(fromDirect) { fromDirect += v.id }
     }
 
     /** Datos del vídeo con yt-dlp (solo si la petición directa de datos falla). */
@@ -540,6 +564,8 @@ object Repo {
     fun forgetLinks() {
         synchronized(infoCache) { infoCache.clear() }
         synchronized(streamsCache) { streamsCache.clear() }
+        Innertube.networkChanged()
+        App.instance.scope.launch { delay(1500); YtVisit.get() }   // la visita nueva, ya lista para el próximo vídeo
     }
 
     fun invalidate(id: String) {

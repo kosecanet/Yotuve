@@ -283,6 +283,12 @@
 
   vid.addEventListener('waiting', () => { if (sep) sync(); else $('spin').classList.remove('hidden'); });
   aud.addEventListener('waiting', sync); vid.addEventListener('canplay', sync); aud.addEventListener('canplay', sync);
+  // Medidor: cuánto ha tardado el último vídeo en verse (sale en Ajustes)
+  vid.addEventListener('playing', () => {
+    const k = YV.clock; if (!k || !YV.cur || k.id !== YV.cur.id) return; YV.clock = null;
+    const s = (ms) => (ms / 1000).toFixed(1).replace('.', ',') + ' s', now = Date.now();
+    setTimeout(() => { YV.last = 'imagen a los ' + s(now - k.t0) + (k.how ? ' · ' + k.how : ''); }, 1500);
+  });
   vid.addEventListener('playing', () => { $('spin').classList.add('hidden'); $('msg').classList.add('hidden'); });
   vid.addEventListener('pause', () => { if (YV.cur && !sep) report('st'); });
   aud.addEventListener('pause', () => { if (isMusic()) report('st'); });

@@ -2,6 +2,17 @@
 
 La sección de arriba es la de la próxima versión: se usa como notas al publicar.
 
+## 22/12/2026 · Los vídeos cargan antes
+
+- Vuelven los enlaces directos: la app se presenta a YouTube con una «visita» anónima (lo mismo que hace yt-dlp, que
+  abría la página entera en cada vídeo). Se abre una vez al iniciar y sirve para todos durante unas horas. Si YouTube
+  los rechaza se usa yt-dlp como hasta ahora, y tras varios rechazos se deja de probar un rato para no perder tiempo.
+- Lo que se empieza a pedir al tocar un vídeo se aprovecha al abrirlo (antes se pedía dos veces).
+- Con wifi, los enlaces de los primeros recomendados y del siguiente vídeo se piden por adelantado.
+- En la web se van pidiendo al pasar el ratón por un vídeo o pararse en él con el mando, y los enlaces llegan antes a la
+  pantalla. En Ajustes se ve cuánto tardó el último vídeo y cómo se consiguió.
+- En vídeos con doblajes se usa siempre el audio original.
+
 ## 22/12/2026 · Web: si YouTube rechaza un vídeo, se reintenta; la música no se para
 
 - Cuando YouTube rechaza el enlace en la pantalla, la web pide otros al móvil (dos veces, de dos maneras) y sigue por

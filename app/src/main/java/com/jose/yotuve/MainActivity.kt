@@ -220,10 +220,6 @@ class MainVM : ViewModel() {
     var shortsOpen by mutableStateOf(false)
     var shortsStart = 0
 
-    private fun unmetered() = runCatching {
-        !App.instance.getSystemService(android.net.ConnectivityManager::class.java).isActiveNetworkMetered
-    }.getOrDefault(false)
-
     private var prefetchJob: Job? = null
 
     /**
@@ -232,7 +228,7 @@ class MainVM : ViewModel() {
      */
     private fun prefetch(list: List<Video>) {
         prefetchJob?.cancel()
-        if (!unmetered()) return
+        if (!Repo.unmetered()) return
         prefetchJob = viewModelScope.launch { for (v in list) { if (current != null) break; Repo.prefetchLinks(v) } }
     }
 
@@ -262,7 +258,7 @@ class MainVM : ViewModel() {
             loading = true; error = null
             // Se enseña al instante el último inicio guardado y se refresca por detrás
             if (results.isNotEmpty()) loading = false
-            try { results = Repo.home(History.list()).also { FeedCache.save(it) } }
+            try { results = Repo.home(History.list()).also { FeedCache.save(it) }; prefetch(results.take(4)) }
             catch (e: Throwable) { if (results.isEmpty()) error = e.message }
             loading = false
             runCatching { Repo.shorts(History.list()) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { shorts = it }
@@ -463,7 +459,7 @@ class MainVM : ViewModel() {
                 if (shortsOpen || Music.active) return
                 if (state == androidx.media3.common.Player.STATE_READY && Diag.t0 > 0) {
                     Diag.text = "Último vídeo: ${Diag.links} · imagen a los ${fmtSec(System.currentTimeMillis() - Diag.t0)}"
-                    Diag.t0 = 0
+                    Diag.t0 = 0; current?.id?.let(Repo::linkWorked)
                 }
                 if (state == androidx.media3.common.Player.STATE_ENDED) onEnded()
                 else if (ended && state != androidx.media3.common.Player.STATE_IDLE) { ended = false; cancelCountdown() }
