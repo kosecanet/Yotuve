@@ -2,6 +2,13 @@
 
 La sección de arriba es la de la próxima versión: se usa como notas al publicar.
 
+## 22/12/2026 · Música: canciones automáticas también en aleatorio y desde la web
+
+- En aleatorio suenan todas sin repetirse y, al acabar, se añaden canciones parecidas (antes no se añadía ninguna).
+- La web ve al momento las canciones que se añaden solas y los cambios hechos en el móvil.
+- Bajo la lista se dice qué pasará al terminar. Con «repetir» puesto no se añaden canciones: hay un botón para quitarlo.
+- Al quitar o mover canciones ya no puede sonar la que estaba preparada antes del cambio.
+
 ## 22/12/2026 · Web: resultados de música en ventana flotante
 
 - Al buscar una canción en Música, los resultados salen en una ventana por delante de la lista, hasta el fondo de la

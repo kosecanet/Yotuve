@@ -152,6 +152,14 @@ object Screen {
         send(JSONObject().put("t", "cmd").put("c", c).apply { v?.let { put("v", it) } })
     }
 
+    private var changed: Job? = null
+    /** La lista de música ha cambiado (también por canciones añadidas solas): la web la vuelve a pedir. */
+    fun musicChanged() {
+        if (id == null) return
+        changed?.cancel()
+        changed = scope.launch { delay(400); send(JSONObject().put("t", "music")) }
+    }
+
     // ---------- Red
     /** Respuesta a una petición de la web (ver Remote). */
     fun reply(o: JSONObject) = send(o)

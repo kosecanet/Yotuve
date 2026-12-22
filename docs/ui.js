@@ -267,6 +267,8 @@
   let M = { q: [], i: -1, on: false, sh: false, rp: 0, vibe: '', r: {} };
   const mAct = (m, a) => YV.rpc(m, a || {}, 30000).then((s) => { setMusic(s); return s; }).catch((e) => { toast(e.message); });
   function setMusic(s) { if (s && s.q) { M = s; paintMusic(); paintBar(); } }
+  let mT = 0;   // el móvil avisa de que la lista ha cambiado (añadió una canción sola, la tocaste allí…)
+  YV.on.music = () => { clearTimeout(mT); mT = setTimeout(() => YV.rpc('music', {}, 15000).then(setMusic).catch(() => {}), 200); };
   const mcur = () => M.q[M.i];
   function toast(t) { const e = h('div', { class: 'toast', text: t }); document.body.append(e); setTimeout(() => e.remove(), 3500); }
 
@@ -397,11 +399,11 @@
         h('div', { class: 'mseek', onclick: (e) => { if (!YV.cur || YV.cur.mode !== 'music' || !YV.dur) return; const b = e.currentTarget.getBoundingClientRect(); YV.seekTo((e.clientX - b.left) / b.width * YV.dur); L.hands = 0; } }, h('div', { id: 'mseekf' })),
         h('span', { id: 'mdurt', text: c && c.d ? YV.fmt(c.d) : '0:00' })),
       h('div', { class: 'mctl' },
-        h('button', { icon: 'shuffle', class: M.sh ? 'on' : '', 'aria-label': 'Aleatorio', 'data-f': true, onclick: () => mAct('music.shuffle') }),
+        h('button', { icon: 'shuffle', class: M.sh ? 'on' : '', 'aria-label': 'Aleatorio', title: 'Aleatorio: ' + (M.sh ? 'sí' : 'no'), 'data-f': true, onclick: () => mAct('music.shuffle') }),
         h('button', { icon: 'prev', 'aria-label': 'Anterior', 'data-f': true, onclick: () => mAct('music.prev') }),
         h('button', { class: 'big', id: 'mbig', icon: (mp && !YV.paused) ? 'pause' : 'play', 'aria-label': 'Reproducir o pausar', 'data-f': true, onclick: () => (mp ? mAct('music.toggle') : (M.i >= 0 ? mAct('music.play', { i: M.i }) : toast('La lista está vacía'))) }),
         h('button', { icon: 'next', 'aria-label': 'Siguiente', 'data-f': true, onclick: () => mAct('music.next') }),
-        h('button', { icon: M.rp === 2 ? 'repeat1' : 'repeat', class: M.rp ? 'on' : '', 'aria-label': 'Repetir', 'data-f': true, onclick: () => mAct('music.repeat') })),
+        h('button', { icon: M.rp === 2 ? 'repeat1' : 'repeat', class: M.rp ? 'on' : '', 'aria-label': 'Repetir', title: 'Repetir: ' + ['no', 'la lista', 'esta canción'][M.rp || 0], 'data-f': true, onclick: () => mAct('music.repeat') })),
       h('div', { class: 'mctl' },
         h('button', { icon: 'up', class: r === 1 ? 'on' : '', 'aria-label': 'Me gusta', 'data-f': true, onclick: () => mAct('music.like') }),
         h('button', { icon: 'down', class: r === -1 ? 'on' : '', 'aria-label': 'No me gusta', 'data-f': true, onclick: () => mAct('music.dislike') }),
@@ -417,6 +419,9 @@
       h('a', { class: 'si', href: '#/music', tabindex: '0', onclick: (e) => { e.preventDefault(); mAct('music.play', { i: i }); } },
         h('div', { class: 'ct', text: s.t }), h('div', { class: 'cm', text: (s.x ? 'automática · ' : '') + s.c })),
       h('button', { icon: 'x', 'aria-label': 'Quitar', 'data-f': true, onclick: () => mAct('music.remove', { i: i }) }))));
+    // Qué pasará al acabar la lista: con «repetir» puesto no se añaden canciones, y no se ve por qué
+    if (M.q.length) mq.append(h('div', { class: 'mend' }, h('span', { class: 'cm', text: M.rp === 2 ? 'Se repite esta canción, así que no se añaden otras.' : M.rp ? 'Al acabar, la lista vuelve a empezar: con «repetir» no se añaden otras.' : 'Al acabar la lista se añaden solas canciones parecidas.' }),
+      M.rp ? h('button', { text: 'Dejar de repetir', 'data-f': true, onclick: () => mAct('music.repeat', { v: 0 }) }) : null));
     showTab();
     const now = mq.querySelector('.now'); if (now && !mq.dataset.seen) { mq.dataset.seen = '1'; if (window.innerWidth > 900) now.scrollIntoView({ block: 'center' }); }
   }

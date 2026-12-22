@@ -142,7 +142,7 @@ object Remote {
         "music.prev" -> { main { Music.prev() }; delay(300); musicState() }
         "music.toggle" -> { main { Music.toggle() }; musicState() }
         "music.shuffle" -> { main { Music.toggleShuffle() }; musicState() }
-        "music.repeat" -> { main { Music.cycleRepeat() }; musicState() }
+        "music.repeat" -> { main { if (a.has("v")) Music.changeRepeat(a.getInt("v")) else Music.cycleRepeat() }; musicState() }
         "music.like" -> { main { Music.like() }; musicState() }
         "music.dislike" -> { main { Music.dislike() }; delay(300); musicState() }
         "music.remove" -> { main { Music.remove(a.getInt("i")) }; musicState() }

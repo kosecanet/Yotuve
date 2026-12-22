@@ -137,6 +137,8 @@
     } else if (d.t === 'link') {
       const was = linked; linked = true; set('yv_linked', '1'); YV.phone = d.name || 'tu móvil'; setOnline(true);
       setNet('Conectado', 'ok'); if (!was || $('shell').classList.contains('hidden')) home(); else { repush(); emit('phone'); }
+    } else if (d.t === 'music') {
+      emit('music');
     } else if (d.t === 'bye') {
       unlinkLocal();
     } else if (d.t === 'play') {

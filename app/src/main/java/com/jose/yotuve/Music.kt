@@ -91,6 +91,7 @@ object Music {
         prefs().edit().putString("valoraciones", r.toString()).apply()
         prefs().edit().putString("cola", a.toString()).putInt("i", index).putString("ambiente", vibe)
             .putBoolean("shuffle", shuffle).putInt("repeat", repeat).apply()
+        Screen.musicChanged()   // la web enseña la misma lista
     }
 
     // ---------- Me gusta / No me gusta (registro guardado en el móvil)
@@ -128,19 +129,22 @@ object Music {
     // ---------- Editar la lista
     fun add(t: Track) { queue = queue + t; if (index < 0) index = 0; save() }
     fun addAll(list: List<Track>) { queue = queue + list; if (index < 0 && queue.isNotEmpty()) index = 0; save() }
-    fun clear() { stop(); queue = emptyList(); index = -1; save() }
+    fun clear() { stop(); queue = emptyList(); index = -1; preloaded = null; heard.clear(); save() }
     fun remove(i: Int) {
         if (i !in queue.indices) return
         val wasCurrent = i == index
         queue = queue.toMutableList().also { it.removeAt(i) }
-        if (i < index) index-- else if (wasCurrent) { index = index.coerceAtMost(queue.size - 1); if (active) playAt(index) }
+        preloaded = null   // las posiciones cambian: lo preparado podría ser la canción quitada
+        if (i < index) index-- else if (wasCurrent) { index = index.coerceAtMost(queue.size - 1); if (active) { if (index >= 0) playAt(index) else stop() } }
         save()
+        if (active && !wasCurrent) { ensureNext(); preloadNext() }
     }
     fun move(from: Int, to: Int) {
         if (from !in queue.indices || to !in queue.indices) return
         val l = queue.toMutableList(); val t = l.removeAt(from); l.add(to, t); queue = l
         index = when (index) { from -> to; in minOf(from, to)..maxOf(from, to) -> if (from < to) index - 1 else index + 1; else -> index }
-        save(); preloadNext()
+        preloaded = null
+        save(); if (active) { ensureNext(); preloadNext() }
     }
 
     // ---------- Reproducción
@@ -187,10 +191,18 @@ object Music {
     /** Enlace de audio de cada canción preparada (para mandarlo a la pantalla web vinculada). */
     private val urls = Lru<String, String>(100)
 
+    /** Lo que ya ha sonado desde que se puso la música: en aleatorio no se repite nada hasta que suenan todas. */
+    private val heard = HashSet<String>()
+    private fun heardKey(t: Track) = "${t.title}|${t.artist}"   // sin el id: puede llegar más tarde
+
     private fun nextIndex(from: Int = index): Int? {
         if (queue.isEmpty()) return null
         val ok = queue.indices.filter { ratingOf(queue[it]) != -1 }
-        if (shuffle && ok.size > 1) return (ok - from).randomOrNull()
+        if (shuffle && ok.size > 1) {
+            var left = ok.filter { it != from && heardKey(queue[it]) !in heard }
+            if (left.isEmpty() && repeat == 1) { heard.clear(); left = ok - from }
+            return preloaded?.first?.takeIf { it in left } ?: left.randomOrNull()   // la que ya está preparada, si vale
+        }
         ok.firstOrNull { it > from }?.let { return it }
         return if (repeat == 1) ok.firstOrNull() else null
     }
@@ -204,7 +216,7 @@ object Music {
      * y da prioridad a artistas que te gustan.
      */
     private fun ensureNext() {
-        if (repeat != 0 || shuffle || nextIndex() != null || autoBusy) return
+        if (repeat != 0 || nextIndex() != null || autoBusy) return
         autoBusy = true
         scope.launch {
             try { pickRelated()?.let { if (active) { add(it); preloadNext() } } } finally { autoBusy = false }
@@ -364,6 +376,8 @@ object Music {
     /** Empieza a sonar la canción [i] (con fundido de entrada). */
     fun playAt(i: Int) {
         if (i !in queue.indices) return
+        if (!active) heard.clear()
+        heard += heardKey(queue[i])
         index = i; save()
         if (!active) onStart?.invoke()
         active = true; loading = true
@@ -415,7 +429,11 @@ object Music {
     private fun preloadNext() {
         val n = nextIndex() ?: return
         if (preloaded?.first == n) return
-        scope.launch { source(n)?.let { if (nextIndex() == n || shuffle) preloaded = n to it } }
+        val t = queue[n]
+        scope.launch { source(n)?.let {
+            val now = queue.getOrNull(n)   // la lista ha podido cambiar mientras tanto
+            if (now != null && now.title == t.title && now.artist == t.artist && (shuffle || nextIndex() == n)) preloaded = n to it
+        } }
     }
 
     fun toggle() {
@@ -428,11 +446,19 @@ object Music {
     fun next() {
         nextIndex()?.let { playAt(it); return }
         // Fin de la lista: buscar una relacionada y seguir
-        if (repeat == 0 && !shuffle) scope.launch {
-            loading = true
-            val t = pickRelated(); loading = false
-            if (t != null) { add(t); playAt(queue.lastIndex) } else stop()
-        } else stop()
+        if (repeat != 0) { stop(); return }
+        scope.launch {
+            loading = true; status = "Buscando una canción parecida…"; Screen.musicChanged()
+            // Si ya se estaba buscando, se espera a esa en vez de añadir dos
+            var waited = 0; while (autoBusy && waited < 15_000) { delay(200); waited += 200 }
+            val ready = nextIndex()
+            val t = if (ready != null) null else (pickRelated() ?: run { delay(2000); pickRelated() })
+            loading = false; status = null
+            if (!active) return@launch
+            if (ready != null) playAt(ready)
+            else if (t != null) { add(t); playAt(queue.lastIndex) }
+            else { stop(); status = "No he encontrado más canciones parecidas"; Screen.musicChanged() }
+        }
     }
 
     private var failsInRow = 0
@@ -455,12 +481,15 @@ object Music {
 
     fun seek(ms: Long) { if (active) { if (Screen.on) Screen.cmd("seekto", ms / 1000.0) else player().seekTo(ms) } }
 
-    fun toggleShuffle() { shuffle = !shuffle; preloaded = null; save(); preloadNext() }
+    fun toggleShuffle() { shuffle = !shuffle; preloaded = null; heard.clear(); current?.let { heard += heardKey(it) }; save(); if (active) { ensureNext(); preloadNext() } }
 
-    fun cycleRepeat() {
-        repeat = (repeat + 1) % 3; save()
+    fun cycleRepeat() = changeRepeat((repeat + 1) % 3)
+
+    /** 0: no repetir (al acabar se añaden canciones parecidas), 1: la lista, 2: la canción. */
+    fun changeRepeat(r: Int) {
+        repeat = r.coerceIn(0, 2); save()
         if (active) player().repeatMode = if (repeat == 2) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-        preloaded = null; preloadNext()
+        preloaded = null; if (active) { ensureNext(); preloadNext() }
     }
 
     /** Sale del modo música (por ejemplo, al abrir un vídeo). */

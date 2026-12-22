@@ -191,6 +191,8 @@ button.ghost{background:none;color:var(--sub);font-size:.92em}button.ghost:hover
 .mresh button{padding:0;background:#ffffff14}.mresl{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:8px}
 .msb:has(+.mres:not(.hidden)){position:relative;z-index:66}
 
+.mend{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:18px 8px 28px}
+
 /* Letra */
 .mtabs{display:flex;gap:6px;margin-bottom:16px;scroll-margin-top:12px}.mtabs button{background:none;color:var(--sub)}.mtabs button:hover{background:#ffffff0f;color:#fff}.mtabs button.on{background:#ffffff1c;color:#fff}
 .lyr{position:relative;height:calc(100vh - 250px);min-height:300px;overflow-y:auto;overscroll-behavior:contain;padding:12px 16px 40% 4px;
