@@ -37,7 +37,7 @@
   function card(c, opt) {
     opt = opt || {};
     const meta = [c.v != null ? views(c.v) : null, c.a].filter(Boolean).join(' · ');
-    const a = h('a', { class: 'card' + (opt.row ? ' row' : ''), href: '#/watch/' + c.id, title: c.t },
+    const a = h('a', { class: 'card' + (opt.row ? ' row' : ''), href: '#/watch/' + c.id, title: c.t + (c.w ? '\n' + c.w : '') },
       h('div', { class: 'th' },
         h('img', { src: thumb(c.id), alt: '', loading: 'lazy' }),
         c.d ? h('span', { class: 'dur', text: YV.fmt(c.d) }) : null,
@@ -175,14 +175,16 @@
   function vWatch(id, t) {
     watchId = id;
     const c = cache[id] || { id: id, t: '', c: '' };
-    const stage = h('div', { id: 'stage', class: 'stage' }, h('div', { class: 'stage-ph' }, YV.cur && YV.cur.id === id ? null : spinner('Pidiendo el vídeo al móvil…')));
+    const stage = h('div', { id: 'stage', class: 'stage' }, h('div', { class: 'stage-ph' }, YV.cur && YV.cur.id === id ? null : spinner('Avisando al móvil…')));
     const info = h('div', { class: 'winfo' });
     const rel = h('div', { class: 'wrel' });
     view.append(h('div', { class: 'watch' }, h('div', { class: 'wmain' }, stage, info), rel));
     info.append(h('h1', { class: 'wt', text: c.t || (YV.cur && YV.cur.id === id ? YV.cur.title : '') }));
     const playing = YV.cur && YV.cur.id === id && YV.cur.mode !== 'music';
     if (!playing) {
-      YV.rpc('play', c, 90000).catch((e) => { if (t === token) stage.replaceChildren(h('div', { class: 'stage-ph' }, errBox('No se pudo reproducir: ' + e.message, () => render()))); });
+      const fail = (m) => { if (t === token && !(YV.cur && YV.cur.id === id)) stage.replaceChildren(h('div', { class: 'stage-ph' }, errBox('No se pudo reproducir: ' + m, () => render()))); };
+      const say = () => { const x = stage.querySelector('.loading div:last-child'); if (x) x.textContent = 'El móvil está preparando el vídeo…'; };
+      YV.rpc('play', c, 90000, say).then(() => setTimeout(() => fail('los enlaces no han llegado.'), 12000)).catch((e) => fail(e.message));
     }
     YV.rpc('video', c, 60000).then((d) => {
       if (t !== token) return;
@@ -249,10 +251,15 @@
       const upd = () => b.setAttribute('aria-checked', pref(k, def) === '1' ? 'true' : 'false');
       b.onclick = () => { setPref(k, pref(k, def) === '1' ? '0' : '1'); upd(); }; upd(); return b;
     };
+    const quality = () => {
+      const o = ['0', '720', '480', '360'], name = (v) => v === '0' ? 'Automática' : 'Hasta ' + v + 'p';
+      const val = h('span', { class: 'cm', text: name(pref('maxq', '0')) });
+      return h('button', { class: 'tg', 'data-f': true, onclick: () => { const v = o[(o.indexOf(pref('maxq', '0')) + 1) % o.length]; setPref('maxq', v); val.textContent = name(v); YV.requality(); } }, h('span', { text: 'Calidad de vídeo' }), val);
+    };
     view.append(h('div', { class: 'page cfg' }, h('h2', { text: 'Ajustes' }),
       h('p', { text: 'Pantalla vinculada con ' + (YV.phone || 'tu móvil') + ' (' + ({ tv: 'tele', desktop: 'ordenador', tablet: 'tablet', phone: 'móvil' }[YV.kind]) + ').' }),
-      h('p', { class: 'cm', text: 'Todo lo que ves viene del móvil: debe estar encendido, con conexión y con yotuve abierto o en segundo plano. El historial y la lista de música se quedan en el móvil.' }),
-      tog('autonext', 'Reproducir el siguiente al acabar', '1'),
+      h('p', { class: 'cm', text: 'Todo lo que ves viene del móvil: debe estar encendido y con conexión; puede estar bloqueado. El historial y la lista de música se quedan en el móvil.' }),
+      tog('autonext', 'Reproducir el siguiente al acabar', '1'), quality(),
       h('div', null, h('button', { class: 'danger', text: 'Desvincular esta pantalla', 'data-f': true, onclick: () => { if (confirm('¿Desvincular esta pantalla?')) YV.unlink(); } }))));
   }
 
@@ -368,10 +375,13 @@
   YV.on.error = () => {};
 
   // ---------- Móvil sin respuesta
+  let first = true;
+  YV.on.quality = (q) => toast('Conexión justa: bajo la calidad a ' + q + 'p');
   YV.on.online = (v) => {
     const b = $('offline');
-    if (v) { b.classList.add('hidden'); return; }
-    b.replaceChildren(h('span', { text: 'El móvil no responde. Comprueba que está encendido, con conexión y con yotuve abierto (o en segundo plano). ' }),
+    if (v) { b.classList.add('hidden'); if (!first && !$('view').querySelector('.card,.music,.cfg,.stage')) render(); first = false; return; }
+    first = false;
+    b.replaceChildren(h('span', { text: 'El móvil no contesta. Seguimos intentándolo; si no vuelve en unos segundos, abre yotuve en el móvil. ' }),
       h('button', { text: 'Reintentar', 'data-f': true, onclick: () => { YV.rpc('ping', {}, 12000).catch(() => {}); } }));
     b.classList.remove('hidden');
   };

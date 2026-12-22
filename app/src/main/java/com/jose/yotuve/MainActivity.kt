@@ -365,13 +365,13 @@ class MainVM : ViewModel() {
     var dlId by mutableStateOf<String?>(null)   // vídeo que se está descargando
 
     /** Cierra el vídeo y para el sonido (como al salir del reproductor en YouTube). */
-    fun closeVideo() {
+    fun closeVideo(tellScreen: Boolean = true) {
         minimized = false
         kidLock = false; cancelCountdown(); ended = false
         saveProgress()
         current = null; fullscreen = false; showComments = false
         if (casting) CastHelper.player?.stop()
-        if (toScreen()) Screen.cmd("stop")
+        if (tellScreen && toScreen()) Screen.cmd("stop")
         screenOffId = null
         PlayerHolder.current()?.let { it.stop(); it.clearMediaItems() }
         PlayerHolder.loadedId = null
@@ -622,7 +622,7 @@ class MainVM : ViewModel() {
         Music.load(); Music.onStart = { if (current != null) closeVideo() }
         Screen.onEnded = { id -> viewModelScope.launch { if (current?.id == id) onEnded() } }
         Screen.onError = { id -> viewModelScope.launch { if (current?.id == id) screenFail() } }
-        Remote.onRemotePlay = { viewModelScope.launch { if (current != null) closeVideo() } }
+        Remote.onRemotePlay = { if (current != null) closeVideo(tellScreen = false) }   // la web ya cambia de vídeo ella sola
         Screen.onWebReady = { viewModelScope.launch { resendToScreen() } }
         Screen.onUnlinked = { viewModelScope.launch {
             if (Music.active) Music.playAt(Music.index)
@@ -684,6 +684,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         Quality.videoEnabled(true)
+        Screen.wakeUp(); if (Screen.on) ScreenService.start(this)
         // Arranca/conecta el servicio de reproducción (sonido con el móvil bloqueado)
         val token = androidx.media3.session.SessionToken(this, android.content.ComponentName(this, PlaybackService::class.java))
         controller = androidx.media3.session.MediaController.Builder(this, token).buildAsync()

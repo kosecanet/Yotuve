@@ -56,17 +56,22 @@
   YV.linked = () => linked;
 
   // ---------- Enlace con el móvil
-  let es = null, esT = 0, esWait = 2000;
+  let es = null, esT = 0, esWait = 2000, lastEv = Date.now();
+  // El puente da señales cada 20 s: si calla, la conexión está muerta (portátil suspendido, cambio de red…)
+  setInterval(() => { if (Date.now() - lastEv > 55000) { lastEv = Date.now(); connect(); } }, 5000);
   let parts = {};
   function connect() {
     if (es) es.close();
     clearTimeout(esT); parts = {};   // los mensajes a medias de la conexión anterior ya no se completarán
     es = new EventSource(SRV + '/' + ID + 'a/sse');
-    es.onopen = () => { esWait = 2000; setNet(linked ? 'Conectado' : 'Esperando al móvil…', linked ? 'ok' : ''); send({ t: 'hello', kind: KIND, w: screen.width, h: screen.height, playing: YV.cur ? YV.cur.id : null }); emit('conn', true); };
+    es.onopen = (ev) => { if (ev instanceof MessageEvent) return;   // el puente también manda un mensaje llamado «open»
+      lastEv = Date.now(); esWait = 2000; setNet(linked ? 'Conectado' : 'Esperando al móvil…', linked ? 'ok' : ''); send({ t: 'hello', kind: KIND, w: screen.width, h: screen.height, playing: YV.cur ? YV.cur.id : null }); emit('conn', true); };
     es.onerror = () => { setNet('Sin conexión con el puente; reintentando…', 'bad'); emit('conn', false);
       // Si el puente contesta con un error, el navegador se rinde: se vuelve a intentar desde aquí
       if (es.readyState === 2) { clearTimeout(esT); esT = setTimeout(connect, esWait); esWait = Math.min(esWait * 2, 60000); } };
+    es.addEventListener('keepalive', () => { lastEv = Date.now(); });
     es.onmessage = (ev) => {
+      lastEv = Date.now();
       let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
       if (m.event && m.event !== 'message') return;
       let d; try { d = JSON.parse(m.message); } catch (e) { return; }
@@ -86,26 +91,52 @@
   YV.send = send;
 
   // ---------- Peticiones al móvil (rpc)
-  let seq = 0; const pend = {};
-  YV.rpc = function (m, a, timeout) {
+  // El móvil acusa recibo de cada petición. Si no llega (estaba dormido o cambiando de red), se repite con el mismo
+  // número hasta que la recoja; él no la hace dos veces. «acks» = esta versión de la app acusa recibo.
+  let seq = 0, acks = get('yv_acks') === '1'; const pend = {};
+  const SID = newId();   // distingue esta carga de la página de las anteriores
+  function push(p) {
+    p.sent = Date.now();
+    fetch(SRV + '/' + ID + 'b', { method: 'POST', body: p.body }).then((r) => r.json()).then((r) => {
+      p.lost = r.escuchando === 0;   // nadie escuchaba: el móvil no está conectado
+      if (p.lost && !p.ack && Date.now() - p.t0 > 5000) setOnline(false);
+    }).catch(() => { p.lost = true; });
+  }
+  setInterval(() => {
+    const now = Date.now();
+    for (const i in pend) { const p = pend[i]; if (p.ack) continue;
+      if (acks && now - p.t0 > 9000) setOnline(false);
+      if ((acks || p.lost) && now - p.sent > 3000) push(p); }
+  }, 1000);
+  const repush = () => { for (const i in pend) { const p = pend[i]; if (!p.ack && (acks || p.lost) && Date.now() - p.sent > 700) push(p); } };
+  YV.rpc = function (m, a, timeout, onAck) {
     return new Promise((resolve, reject) => {
       const i = ++seq;
-      const to = setTimeout(() => { delete pend[i]; setOnline(false); reject(new Error('El móvil no responde')); }, timeout || 30000);
-      pend[i] = { ok: (d) => { clearTimeout(to); resolve(d); }, ko: (e) => { clearTimeout(to); reject(new Error(e)); } };
-      send({ t: 'rpc', i: i, m: m, a: a || {} });
+      const p = pend[i] = { t0: Date.now(), body: JSON.stringify({ t: 'rpc', i: i, s: SID, m: m, a: a || {} }), onAck: onAck };
+      const to = setTimeout(() => {
+        delete pend[i]; if (!p.ack) setOnline(false);
+        reject(new Error(p.ack ? 'El móvil está tardando demasiado. Inténtalo otra vez.' : 'El móvil no responde'));
+      }, timeout || 30000);
+      p.ok = (d) => { clearTimeout(to); resolve(d); }; p.ko = (e) => { clearTimeout(to); reject(new Error(e)); };
+      push(p);
     });
   };
   function setOnline(v) { if (YV.online !== v) { YV.online = v; emit('online', v); } }
 
   function handle(d) {
     if (!d || !d.t) return;
-    if (d.t === 'res') {
+    if (d.t === 'ack') {
+      if (d.s !== SID) return;
+      if (!acks) { acks = true; set('yv_acks', '1'); }
+      setOnline(true); const p = pend[d.i]; if (p && !p.ack) { p.ack = true; if (p.onAck) p.onAck(); }
+    } else if (d.t === 'res') {
+      if (d.s && d.s !== SID) return;
       setOnline(true);
       const p = pend[d.i]; if (!p) return; delete pend[d.i];
       if (d.ok) p.ok(d.d); else p.ko(d.e || 'error');
     } else if (d.t === 'link') {
       const was = linked; linked = true; set('yv_linked', '1'); YV.phone = d.name || 'tu móvil'; setOnline(true);
-      setNet('Conectado', 'ok'); if (!was || $('shell').classList.contains('hidden')) home();
+      setNet('Conectado', 'ok'); if (!was || $('shell').classList.contains('hidden')) home(); else { repush(); emit('phone'); }
     } else if (d.t === 'bye') {
       unlinkLocal();
     } else if (d.t === 'play') {
@@ -140,30 +171,75 @@
   YV.master = master;
 
   function pickVideo(d) {
-    const want = Math.min(1080, Math.round(Math.max(screen.height, window.innerHeight) * (window.devicePixelRatio || 1)));
+    const max = +(get('yvp_maxq') || 0) || 1080;
+    const want = Math.min(max, autoQ, Math.round(Math.max(screen.height, window.innerHeight) * (window.devicePixelRatio || 1)));
     const hs = (d.hs || []).slice().sort((a, b) => a.h - b.h);
     if (d.a && hs.length) {
       const ok = hs.filter((x) => x.h <= Math.max(want, 360));
-      return (ok.length ? ok[ok.length - 1] : hs[0]).u;
+      const x = ok.length ? ok[ok.length - 1] : hs[0]; curH = x.h; return x.u;
     }
-    return d.v;
+    curH = 0; return d.v;
   }
+
+  // Imagen y sonido vienen de YouTube en dos ficheros. Van juntos así: suenan solo cuando los dos tienen datos; si uno
+  // se queda sin ellos, el otro le espera parado; y los desajustes pequeños se corrigen variando un pelo la velocidad
+  // del sonido (no se nota). Saltar para alcanzarse, como antes, obligaba a descargar otra vez y encadenaba cortes.
+  let want = false, holdT = 0, jumpT = 0, stalls = [], holding = false, curH = 0, autoQ = 1080, startAt = 0;
+  const ready = (e) => e.readyState >= 3 || e.ended;
+  /** Segundos ya descargados por delante. */
+  function ahead(e) {
+    const t = e.currentTime, b = e.buffered;
+    for (let i = 0; i < b.length; i++) if (b.start(i) <= t + 0.2 && b.end(i) > t) return b.end(i) >= (e.duration || 1e9) - 0.3 ? 1e9 : b.end(i) - t;
+    return 0;
+  }
+  function hold(on) { if (holding !== on) { holding = on; if (on) holdT = Date.now(); } $('spin').classList.toggle('hidden', !on); }
+  function sync() {
+    if (!YV.cur || !sep) return;
+    if (!want) { if (!vid.paused) vid.pause(); if (!aud.paused) aud.pause(); hold(false); return; }
+    if (vid.ended) return;
+    const drift = aud.currentTime - vid.currentTime;   // > 0: el sonido va por delante
+    if (!vid.seeking && !aud.seeking && !aud.ended && Math.abs(drift) > 0.6 && Date.now() - jumpT > 2500) { jumpT = Date.now(); aud.currentTime = vid.currentTime; }
+    if (ready(vid) && ready(aud) && !vid.seeking && !aud.seeking) {
+      // Tras un corte se junta un colchón antes de seguir: mejor una pausa que muchas seguidas
+      if (holding && Date.now() - holdT < 6000 && Math.min(ahead(vid), ahead(aud)) < (vid.currentTime - startAt > 1 ? 2 : 0.6)) return;
+      hold(false);
+      if (vid.paused) vid.play().catch(needTap);
+      if (aud.paused && !aud.ended) aud.play().catch(needTap);
+      aud.playbackRate = Math.abs(drift) < 0.04 ? 1 : Math.max(0.94, Math.min(1.06, 1 - drift * 0.25));
+    } else {
+      if (!holding) { if (vid.currentTime > 1 && !vid.seeking && Date.now() - seekT > 4000) stalled(); }
+      hold(true); if (!vid.paused) vid.pause(); if (!aud.paused) aud.pause();
+      if (Date.now() - holdT > 7000 && Date.now() - seekT > 7000) { holdT = Date.now(); lower(); }
+    }
+  }
+  let seekT = 0;
+  /** Un corte por falta de datos: con dos en un minuto, se baja un escalón de calidad (y se recuerda en esta visita). */
+  function stalled() { const now = Date.now(); stalls = stalls.filter((t) => now - t < 60000); stalls.push(now); if (stalls.length >= 2) lower(); }
+  function lower() {
+    const d = YV.cur, hs = ((d && d.hs) || []).map((x) => x.h).filter((x) => x < curH).sort((a, b) => b - a);
+    if (!hs.length) return;
+    autoQ = hs[0]; stalls = [];
+    const pos = vid.currentTime; vid.src = pickVideo(d); vid.currentTime = pos; seekT = Date.now();
+    emit('quality', curH);
+  }
+  function needTap() { if (YV.cur) { want = false; showMsg('Pulsa la pantalla para empezar (el navegador pide un toque)'); hold(false); } }
+  setInterval(sync, 200);
 
   function start(d) {
     stopPlayback(true);
+    want = true; stalls = []; seekT = jumpT = Date.now(); holding = false;
     YV.cur = d; sep = !!(d.a && d.mode !== 'music');
     const music = d.mode === 'music';
     $('ttl').textContent = d.title || ''; $('sub').textContent = d.ch || '';
     $('spin').classList.remove('hidden'); $('msg').classList.add('hidden'); $('next').classList.add('hidden');
     player.classList.toggle('hidden', music); vid.classList.toggle('hidden', music);
-    const pos = Math.max(0, d.pos || 0);
+    const pos = startAt = Math.max(0, d.pos || 0);
     if (music) { aud.src = d.a; aud.currentTime = pos; }
     else {
       vid.src = pickVideo(d); if (sep) aud.src = d.a;
       vid.currentTime = pos; if (sep) aud.currentTime = pos;
     }
-    master().play().catch(() => { showMsg('Pulsa la pantalla para empezar (el navegador pide un toque)'); });
-    if (sep) aud.play().catch(() => {});
+    if (sep) sync(); else master().play().catch(needTap);
     clearInterval(syncT); syncT = setInterval(tick, 500);
     wake(); poke();
     emit('play', d);
@@ -171,7 +247,7 @@
 
   function stopPlayback(silent) {
     if (!silent && YV.cur) report('st');
-    clearInterval(syncT);
+    clearInterval(syncT); want = false; aud.playbackRate = 1; $('spin').classList.add('hidden');
     [vid, aud].forEach((e) => { try { e.pause(); } catch (x) {} e.removeAttribute('src'); try { e.load(); } catch (x) {} });
     const had = YV.cur; YV.cur = null;
     if (lock) { lock.release().catch(() => {}); lock = null; }   // sin nada sonando, la pantalla puede apagarse
@@ -188,26 +264,24 @@
   function tick() {
     const cur = YV.cur; if (!cur) return;
     const m = master();
-    if (sep && !vid.paused && !aud.paused && Math.abs(aud.currentTime - vid.currentTime) > 0.35) aud.currentTime = vid.currentTime;
     const dur = m.duration || cur.dur || 0, pos = m.currentTime || 0;
-    YV.pos = pos; YV.dur = dur; YV.paused = m.paused;
+    YV.pos = pos; YV.dur = dur; const paused = sep ? !want : m.paused; YV.paused = paused;
     $('fill').style.width = dur ? Math.min(100, pos / dur * 100) + '%' : '0';
     $('tcur').textContent = fmt(pos); $('tdur').textContent = fmt(dur);
-    YVicon.set($('b-play'), m.paused ? 'play' : 'pause');
-    player.classList.toggle('paused', m.paused);
-    emit('tick', { pos: pos, dur: dur, paused: m.paused });
+    YVicon.set($('b-play'), paused ? 'play' : 'pause');
+    player.classList.toggle('paused', paused);
+    emit('tick', { pos: pos, dur: dur, paused: paused });
     if (!m.paused && Date.now() - lastSt > 60000) report('st');   // como mucho cada minuto
   }
   function report(t) {
     const m = master(); lastSt = Date.now();
-    send({ t: t, id: YV.cur && YV.cur.id, pos: Math.floor(m.currentTime || 0), dur: Math.floor(m.duration || 0), playing: !m.paused });
+    send({ t: t, id: YV.cur && YV.cur.id, pos: Math.floor(m.currentTime || 0), dur: Math.floor(m.duration || 0), playing: sep ? want : !m.paused });
   }
 
-  vid.addEventListener('waiting', () => { $('spin').classList.remove('hidden'); if (sep) aud.pause(); });
-  vid.addEventListener('playing', () => { $('spin').classList.add('hidden'); $('msg').classList.add('hidden'); if (sep) { aud.currentTime = vid.currentTime; aud.play().catch(() => {}); } });
-  vid.addEventListener('pause', () => { if (sep) aud.pause(); if (YV.cur) report('st'); });
-  vid.addEventListener('play', () => { if (sep && aud.paused) aud.play().catch(() => {}); });
-  vid.addEventListener('seeking', () => { if (sep) aud.currentTime = vid.currentTime; });
+  vid.addEventListener('waiting', () => { if (sep) sync(); else $('spin').classList.remove('hidden'); });
+  aud.addEventListener('waiting', sync); vid.addEventListener('canplay', sync); aud.addEventListener('canplay', sync);
+  vid.addEventListener('playing', () => { $('spin').classList.add('hidden'); $('msg').classList.add('hidden'); });
+  vid.addEventListener('pause', () => { if (YV.cur && !sep) report('st'); });
   aud.addEventListener('pause', () => { if (isMusic()) report('st'); });
   function onEnd() { const c = YV.cur; if (c) { send({ t: 'end', id: c.id }); emit('ended', c); } }
   vid.addEventListener('ended', () => { if (YV.cur && !isMusic()) onEnd(); });
@@ -226,8 +300,8 @@
     if (!YV.cur) return;
     const m = master();
     switch (d.c) {
-      case 'pause': m.pause(); break;
-      case 'play': m.play().catch(() => {}); break;
+      case 'pause': setPlay(false); break;
+      case 'play': setPlay(true); break;
       case 'toggle': YV.toggle(); break;
       case 'seek': YV.seekBy(+d.v || 0); break;
       case 'seekto': YV.seekTo(+d.v || 0); break;
@@ -236,12 +310,22 @@
     }
     tick();
   }
-  YV.toggle = () => { const m = master(); if (m.paused) m.play().catch(() => {}); else m.pause(); tick(); };
-  YV.seekTo = (s) => { const m = master(); m.currentTime = Math.max(0, s); if (sep) aud.currentTime = vid.currentTime; };
+  function setPlay(on) {
+    if (sep) { want = on; $('msg').classList.add('hidden'); sync(); report('st'); return; }
+    const m = master(); if (on) m.play().catch(() => {}); else m.pause();
+  }
+  YV.toggle = () => { setPlay(sep ? !want : master().paused); tick(); };
+  YV.seekTo = (s) => {
+    const m = master(); s = Math.max(0, s); seekT = jumpT = Date.now();
+    m.currentTime = s; if (sep) { aud.currentTime = s; want = true; sync(); }
+  };
+  /** Cambiar la calidad máxima en Ajustes: se aplica también a lo que esté puesto. */
+  YV.requality = () => { autoQ = 1080; const d = YV.cur; if (d && sep) { const p = vid.currentTime; vid.src = pickVideo(d); vid.currentTime = p; seekT = Date.now(); } };
+  YV.quality = () => curH;
   YV.seekBy = (s) => YV.seekTo((master().currentTime || 0) + s);
   function poke() {
     const ui = $('ui'); ui.classList.remove('off'); clearTimeout(hideT);
-    hideT = setTimeout(() => { if (YV.cur && !master().paused) ui.classList.add('off'); }, 3500);
+    hideT = setTimeout(() => { if (YV.cur && !YV.paused) ui.classList.add('off'); }, 3500);
   }
   YV.poke = poke;
   YV.fullscreen = function () {
@@ -262,7 +346,7 @@
   player.addEventListener('click', (e) => {
     if (e.target.closest('button') || e.target.closest('.bar')) return;
     if (player.classList.contains('mode-mini')) { emit('openplayer'); return; }
-    if (!$('ui').classList.contains('off') || master().paused) YV.toggle(); poke();
+    if (!$('ui').classList.contains('off') || YV.paused) YV.toggle(); poke();
   });
   $('b-play').onclick = YV.toggle;
   $('b-back').onclick = () => { YV.seekBy(-10); poke(); };

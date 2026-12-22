@@ -23,13 +23,20 @@ object Remote {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     /** Peticiones a la vez como mucho: una web con fallos (o alguien con el código) no puede ahogar el móvil. */
     private val slots = Semaphore(8)
+    private val done = Lru<String, Boolean>(400)
     /** Un vídeo pedido desde la web empieza: el móvil cierra el suyo si lo había. */
     var onRemotePlay: (() -> Unit)? = null
 
     fun handle(d: JSONObject) {
-        val i = d.optInt("i"); val m = d.optString("m"); val a = d.optJSONObject("a") ?: JSONObject()
+        val i = d.optInt("i"); val s = d.optString("s")
+        // Acuse de recibo: si no le llega, la web repite la petición (con el mismo número: aquí no se hace dos veces)
+        if (s.isNotEmpty()) {
+            Screen.reply(JSONObject().put("t", "ack").put("i", i).put("s", s))
+            if (synchronized(done) { done.put("$s:$i", true) } != null) return
+        }
+        val m = d.optString("m"); val a = d.optJSONObject("a") ?: JSONObject()
         scope.launch {
-            val res = JSONObject().put("t", "res").put("i", i)
+            val res = JSONObject().put("t", "res").put("i", i).put("s", s)
             try { res.put("ok", true).put("d", slots.withPermit { run(m, a) }) }
             catch (e: CancellationException) { throw e }
             catch (e: Throwable) { res.put("ok", false).put("e", (e.message ?: e.javaClass.simpleName).lineSequence().first().take(140)) }
@@ -42,6 +49,7 @@ object Remote {
         v.duration?.let { put("d", it) }; v.views?.let { put("v", it) }
         fmtAgo(v.timestamp)?.let { put("a", it) }
         Positions.progress(v.id)?.let { put("p", Math.round(it * 100) / 100.0) }
+        Repo.reason(v.id)?.let { put("w", it.take(120)) }
     }
     private fun cards(l: List<Video>) = JSONArray().also { a -> l.forEach { a.put(card(it)) } }
     private fun id(a: JSONObject): String = a.getString("id").also { require(Safe.videoId(it)) { "vídeo no válido" } }

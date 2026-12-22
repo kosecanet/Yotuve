@@ -11,7 +11,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -312,114 +311,45 @@ object Repo {
         return diversify(rankFresh(interleave(fetch(urls, 20)).filter { it.id != v.id }), max = 3)
     }
 
-    private val STOP = setOf(
-        "para", "como", "este", "esta", "pero", "with", "from", "that", "this", "the", "and", "your", "sobre",
-        "desde", "todo", "todos", "todas", "video", "vídeo", "videos", "vídeos", "oficial", "official", "parte",
-        "capitulo", "capítulo", "episodio", "nuevo", "nueva", "mejor", "mejores", "cuando", "donde", "porque",
-        "aquí", "aqui", "tiene", "hace", "hacer", "full", "completo", "completa", "live", "directo", "shorts",
-        "what", "when", "have", "will", "they", "about", "more", "best", "first", "vs", "sin", "con", "los", "las",
-        "una", "unos", "unas", "del", "que", "por", "más", "mas", "muy", "ver", "the", "you", "how", "why")
-
-    private fun words(title: String): List<String> =
-        title.lowercase().replace(Regex("""#\S+|\[.*?]|\(.*?\)"""), " ")
-            .split(Regex("""[^\p{L}\p{N}]+""")).filter { it.length > 3 && !it.all(Char::isDigit) && it !in STOP }
+    /** Por qué se propone cada vídeo del inicio (id → motivo): la web lo enseña al pasar el ratón. */
+    private val reasons = Lru<String, String>(200)
+    fun reason(id: String): String? = synchronized(reasons) { reasons[id] }
 
     /**
-     * Temas que se repiten en tu historial: parejas de palabras y palabras que aparecen en varios
-     * vídeos distintos (no en uno solo), de más a menos frecuentes.
-     */
-    private fun commonTopics(h: List<Video>, n: Int): List<String> {
-        val uni = HashMap<String, Int>(); val bi = HashMap<String, Int>()
-        for (v in h) {
-            val w = words(v.title)
-            w.toSet().forEach { uni[it] = (uni[it] ?: 0) + 1 }
-            w.zipWithNext { a, b -> "$a $b" }.toSet().forEach { bi[it] = (bi[it] ?: 0) + 1 }
-        }
-        val cands = (bi.filter { it.value >= 2 }.map { it.key to it.value * 1.6 } +
-            uni.filter { it.value >= 2 }.map { it.key to it.value.toDouble() }).sortedByDescending { it.second }
-        val out = ArrayList<String>()
-        for ((t, _) in cands) {
-            if (out.any { o -> t.split(" ").all { it in o.split(" ") } || o.split(" ").all { it in t.split(" ") } }) continue
-            out += t; if (out.size >= n) break
-        }
-        return out
-    }
-
-    /**
-     * Inicio: de tus últimos 50 vídeos se cogen los 5 en los que más minutos has pasado (minutos vistos;
-     * para los antiguos, el punto donde lo dejaste) y de esos 5 salen las 10 propuestas, 2 de cada uno:
-     * lo que YouTube recomienda para cada uno, priorizando lo popular y lo reciente, sin repetir lo visto
-     * y con como mucho 2 vídeos por canal.
+     * Inicio: candidatos a partir de lo que ves de verdad (≥ 30 s) y de lo que has buscado estos días, más lo nuevo
+     * de tus canales. Quién entra y en qué orden lo decide [Recommend].
      */
     suspend fun home(history: List<Video>): List<Video> = kotlinx.coroutines.coroutineScope {
-        val h = history.take(50)
-        // Solo cuenta lo que has VISTO de verdad (≥ 30 s) y lo que has BUSCADO tú. Tocar un vídeo y salir,
-        // o los vídeos precargados, no entran en el cálculo (pero sí en "ya visto" para no repetirlos).
-        val liked = h.filter { WatchTime.seconds(it.id) >= WatchTime.MIN_SECONDS }
-            .sortedByDescending { WatchTime.seconds(it.id) }.take(5)
-        val searches = Searches.list(3)
-        if (liked.isEmpty() && searches.isEmpty())
+        val h = history.take(50); val now = System.currentTimeMillis()
+        val seen = h.filter { WatchTime.seconds(it.id) >= WatchTime.MIN_SECONDS }.map { v ->
+            Recommend.Seen(v, WatchTime.seconds(v.id), History.watchedAt(v.id)?.let { (now - it) / 86_400_000.0 }) }
+        val searches = Searches.recent(14, 5)
+        if (seen.isEmpty() && searches.isEmpty())
             return@coroutineScope diversify(rankFresh(runCatching { Innertube.search("tendencias", params = Innertube.THIS_WEEK, track = false) }
                 .getOrDefault(emptyList()).ifEmpty { search("tendencias", 15) }), max = 2).take(10)
-        val seen = h.map { it.id }.toSet()
-        val now = System.currentTimeMillis() / 1000
-        // Canales que ya ves de verdad: sus vídeos nuevos suben
-        val favChannels = h.filter { WatchTime.seconds(it.id) >= WatchTime.MIN_SECONDS }.map { it.channel.lowercase() }.toSet()
-        // Manda el orden de relevancia que da YouTube a cada fuente (i); las visitas y la fecha solo desempatan
-        // un poco: antes las visitas pesaban tanto que los vídeos virales (p. ej. chistes) adelantaban a los relevantes.
-        fun score(v: Video, i: Int): Double {
-            val days = v.timestamp?.let { ((now - it) / 86400.0).coerceAtLeast(0.0) } ?: 60.0
-            return -i * 1.0 + kotlin.math.ln((v.views ?: 10_000L).toDouble() + 1) * 0.15 - minOf(days, 365.0) / 180.0 +
-                (if (v.channel.lowercase() in favChannels) 2.0 else 0.0)
+        val p = Recommend.profile(seen, searches)
+        suspend fun month(q: String) = runCatching { Innertube.search(q, params = Innertube.THIS_MONTH, track = false) }.getOrDefault(emptyList())
+        val jobs = p.seeds.map { v -> async { Recommend.Source("Porque viste «${v.title}»", v.title,
+                runCatching { Innertube.related(v.id) }.getOrDefault(emptyList())) } } +
+            searches.take(3).map { q -> async { Recommend.Source("Porque buscaste «$q»", q, month(q)) } } +
+            p.seeds.map { it.channel }.filter { it.isNotBlank() }.distinct().take(3).map { c -> async {
+                Recommend.Source("Nuevo de $c", "", month(c).filter { Recommend.channelKey(it.channel) == Recommend.channelKey(c) }.take(4)) } }
+        val ids = h.map { it.id }.toSet()
+        var sources = jobs.map { it.await() }
+        var picks = Recommend.rank(p, sources, ids, now / 1000)
+        if (picks.size < 6 && p.seeds.isNotEmpty()) {   // YouTube no respondió: el mix de cada vídeo con yt-dlp, con el mismo filtro
+            sources = sources + p.seeds.take(3).map { v ->
+                Recommend.Source("Porque viste «${v.title}»", v.title, runCatching { fetch(listOf(mix(v.id)), 12).flatten() }.getOrDefault(emptyList())) }
+            picks = Recommend.rank(p, sources, ids, now / 1000)
         }
-        fun good(l: List<Video>) = l.filter { it.id !in seen && (it.views == null || it.views >= 20_000) && (it.duration ?: 999) > 60 }
-            .withIndex().sortedByDescending { (i, x) -> score(x, i) }.map { it.value }
-        // Fuentes: tus vídeos más vistos (por minutos) y tus búsquedas, alternados
-        val sources = ArrayList<kotlinx.coroutines.Deferred<List<Video>>>()
-        for (i in 0 until maxOf(liked.size, searches.size)) {
-            liked.getOrNull(i)?.let { v -> sources += async { good(runCatching { Innertube.related(v.id) }.getOrDefault(emptyList())) } }
-            searches.getOrNull(i)?.let { q -> sources += async {
-                good(runCatching { Innertube.search(q, params = Innertube.THIS_MONTH, track = false) }.getOrDefault(emptyList())) } }
-        }
-        val lists = sources.map { it.await() }
-        val top = liked
-        // 2 de cada fuente, sin repetir y máx. 2 por canal
-        val out = LinkedHashMap<String, Video>(); val perChannel = HashMap<String, Int>()
-        fun tryAdd(x: Video): Boolean {
-            if (x.id in out) return false
-            val c = x.channel.lowercase()
-            if ((perChannel[c] ?: 0) >= 2) return false
-            out[x.id] = x; perChannel[c] = (perChannel[c] ?: 0) + 1; return true
-        }
-        for (l in lists) { var n = 0; for (x in l) { if (n >= 2) break; if (tryAdd(x)) n++ } }
-        // Si alguno no dio suficientes, se completa con los siguientes de cada lista
-        if (out.size < 10) for (round in 0 until 10) for (l in lists) { l.firstOrNull { it.id !in out && tryAdd(it) }; if (out.size >= 10) break }
-        // Afinidad: un vídeo solo va delante si es de un canal que ves o comparte palabras con lo que has visto o
-        // buscado. Los que YouTube mete por viralidad (chistes, etc.) sin relación contigo se van al final y
-        // como mucho 3 entran en el inicio.
-        val stop = setOf("para", "como", "este", "esta", "pero", "with", "from", "that", "this", "sobre", "desde",
-            "todo", "todos", "video", "vídeo", "oficial", "official", "parte", "capitulo", "capítulo", "cuando", "porque", "mejor")
-        fun words(t: String) = t.lowercase().replace(Regex("""[^\p{L}\p{N} ]"""), " ").split(' ')
-            .filter { it.length > 3 && it !in stop && !it.all(Char::isDigit) }
-        val interest = HashSet<String>()
-        h.filter { WatchTime.seconds(it.id) >= WatchTime.MIN_SECONDS }.take(25).forEach { interest += words(it.title) }
-        Searches.list(10).forEach { interest += words(it) }
-        fun related(v: Video) = v.channel.lowercase() in favChannels || words(v.title).any { it in interest }
-        val all = out.values.toList()
-        val (rel, other) = all.partition { related(it) }
-        val feed = (rel + other.take(3)).take(10)
-        if (feed.size >= 6) return@coroutineScope feed
-        // Respaldo (si YouTube no respondió): el método anterior con yt-dlp
-        val urls = top.take(3).map { mix(it.id) }
-        if (urls.isEmpty()) return@coroutineScope search("tendencias", 10)
-        diversify(rankFresh(interleave(fetch(urls, 8)).filter { it.id !in seen }), max = 2, min = 10).take(10)
-            .ifEmpty { search("tendencias", 10) }
+        synchronized(reasons) { picks.forEach { reasons[it.video.id] = it.why } }
+        picks.map { it.video }.ifEmpty { search("tendencias", 10) }
     }
 
     /** 10 Shorts relacionados con lo que ves (temas y canales del historial), de hasta 3 minutos. */
     suspend fun shorts(history: List<Video>): List<Video> {
         val watched = history.filter { WatchTime.seconds(it.id) >= WatchTime.MIN_SECONDS }   // solo lo visto de verdad
-        val topics = (watched.take(8).shuffled().take(2).map(::keywords) + Searches.list(3).shuffled().take(1))
+        val topics = (watched.take(8).shuffled().take(2).map(::keywords) + Searches.recent(14, 3).shuffled().take(1))
             .filter { it.isNotBlank() }
         val channel = watched.map { it.channel }.filter { it.isNotBlank() }.distinct().take(3).shuffled().firstOrNull()
         val urls = topics.map { "ytsearch8:$it #shorts" } + listOfNotNull(channel?.let { "ytsearch6:$it #shorts" })

@@ -58,7 +58,7 @@ jobs:
         run: |
           chmod +x gradlew
           set +e
-          ./gradlew assembleRelease --no-daemon -PversionCode=$VC 2>&1 | tee build.log
+          ./gradlew testReleaseUnitTest assembleRelease --no-daemon -PversionCode=$VC 2>&1 | tee build.log
           R=${PIPESTATUS[0]}
           grep -E "^e: |What went wrong|Could not" -A2 build.log | head -40 | while IFS= read -r l; do echo "::error::$l"; done
           exit $R

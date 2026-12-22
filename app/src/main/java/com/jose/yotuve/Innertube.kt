@@ -382,9 +382,12 @@ object Innertube {
                 if (dur == null && Regex("""^\d+(:\d\d)+$""").matches(t)) dur = parseDuration(t)
             }
         }
-        val views = parts.firstOrNull { "visualiz" in it.lowercase() || "view" in it.lowercase() }
-        val ago = parts.firstOrNull { "hace" in it.lowercase() || "ago" in it.lowercase() }
-        val channel = parts.firstOrNull { it != views && it != ago } ?: ""
+        // El canal va primero; visitas y fecha pueden venir abreviadas ("62 K", "2 d") y sin decir qué son
+        val viewsRx = Regex("""visualiz|view|vista|espectador|^[\d.,]+\s?(k|m|mil|mill\.?)?$"""); val agoRx = Regex("""\bhace\b|\bago\b|^\d+\s?(min|h|d|sem|mes|meses|a|w|mo|y)\.?$""")
+        val channel = parts.firstOrNull { "hace " !in it.lowercase() && "visualiz" !in it.lowercase() } ?: ""
+        val rest = parts.filter { it != channel }
+        val ago = rest.firstOrNull { agoRx.containsMatchIn(it.lowercase().trim()) }
+        val views = rest.firstOrNull { it != ago && viewsRx.containsMatchIn(it.lowercase().trim()) }
         return Video(id, title, channel, dur,
             views?.let { v -> parseCount(v) }, "https://i.ytimg.com/vi/$id/hqdefault.jpg", ago?.let(::parseAgo))
     }
@@ -418,6 +421,12 @@ object Innertube {
             "semana" in t || "week" in t -> 7 * 86400L
             "mes" in t || "month" in t -> 30 * 86400L
             "año" in t || "ano" in t || "year" in t -> 365 * 86400L
+            Regex("""\d\s?min""").containsMatchIn(t) -> 60L
+            Regex("""\d\s?h\b""").containsMatchIn(t) -> 3600L
+            Regex("""\d\s?d\b""").containsMatchIn(t) -> 86400L
+            Regex("""\d\s?(sem|w)\b""").containsMatchIn(t) -> 7 * 86400L
+            Regex("""\d\s?mo\b""").containsMatchIn(t) -> 30 * 86400L
+            Regex("""\d\s?[ay]\b""").containsMatchIn(t) -> 365 * 86400L
             else -> return null
         }
         return System.currentTimeMillis() / 1000 - n * unit

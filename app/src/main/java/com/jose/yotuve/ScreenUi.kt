@@ -26,7 +26,7 @@ fun ScreenDialog(onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     var code by remember { mutableStateOf("") }
     fun doLink(text: String) {
-        if (Screen.link(text)) { Toast.makeText(ctx, "Pantalla vinculada", Toast.LENGTH_SHORT).show(); onDismiss() }
+        if (Screen.link(text)) { Toast.makeText(ctx, "Pantalla vinculada", Toast.LENGTH_SHORT).show(); ScreenService.askUnrestricted(ctx); onDismiss() }
         else Toast.makeText(ctx, "Ese código no es válido", Toast.LENGTH_SHORT).show()
     }
     AlertDialog(onDismissRequest = onDismiss,
@@ -37,7 +37,12 @@ fun ScreenDialog(onDismiss: () -> Unit) {
                     val what = when (Screen.kind) { "tv" -> "una tele"; "tablet" -> "una tablet"; "desktop" -> "un ordenador"; "phone" -> "otro móvil"; else -> "la pantalla" }
                     Text("Lo que reproduzcas aquí se verá y oirá en $what. El móvil hace de mando.")
                     Spacer(Modifier.height(8.dp))
-                    Text("Si la pantalla no responde, comprueba que la página sigue abierta.", color = SSub, fontSize = 12.sp)
+                    Text("Puedes bloquear el móvil: yotuve sigue atendiendo a la pantalla (verás un aviso fijo).", color = SSub, fontSize = 12.sp)
+                    if (!ScreenService.unrestricted(ctx)) {
+                        Spacer(Modifier.height(10.dp))
+                        Text("Android puede dormir la app para ahorrar batería y la pantalla dejaría de responder.", fontSize = 13.sp)
+                        TextButton(onClick = { ScreenService.askUnrestricted(ctx); onDismiss() }) { Text("Permitir en segundo plano") }
+                    }
                 } else {
                     Text("Abre la página de yotuve en la tele, el ordenador o la tablet:", fontSize = 14.sp)
                     Text("kosecanet.github.io/Yotuve", color = Color(0xFF8AB4F8), fontSize = 14.sp)

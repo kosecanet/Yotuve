@@ -2,6 +2,21 @@
 
 La sección de arriba es la de la próxima versión: se usa como notas al publicar.
 
+## 22/12/2026 · Web sin saltos, móvil bloqueado y recomendados rehechos
+
+Pantalla web
+- Vídeo sin saltos: imagen y sonido se esperan el uno al otro en vez de saltar para alcanzarse, y si la conexión no da
+  abasto baja la calidad sola. En Ajustes de la web se puede fijar un máximo (720p, 480p o 360p).
+- El móvil puede estar bloqueado: mientras hay una pantalla vinculada, un aviso fijo mantiene yotuve despierta (con
+  botón para desvincular). Al vincular, Android pregunta si la app puede funcionar sin restricciones de batería.
+- Ninguna petición se pierde: si el móvil estaba dormido o cambiando de red, la web la repite hasta que la recoge.
+
+Recomendados del inicio
+- Rehechos: entra lo que es de un canal que ves o comparte un tema de verdad con lo tuyo. Antes bastaba una palabra
+  corriente («años», «cuenta»), y por ahí se colaban los vídeos de chistes.
+- Pesa más lo que has visto últimamente que un vídeo largo de hace tiempo, y las búsquedas cuentan solo 14 días.
+- Lo que ves en la web también cuenta. En la web, al pasar el ratón por un vídeo se ve por qué se propone.
+
 ## 22/12/2026 · Web con nuevo diseño y desvinculación fiable
 
 - La web estrena diseño: tipografía Figtree (incluida en la página), iconos dibujados en vez de emojis, tarjetas más

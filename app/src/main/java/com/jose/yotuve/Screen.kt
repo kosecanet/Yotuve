@@ -52,14 +52,41 @@ object Screen {
 
     @Volatile private var id: String? = null
     private var job: Job? = null
+    @Volatile private var call: okhttp3.Call? = null
+    /** Última señal del puente y último mensaje de la web (reloj desde el arranque). */
+    @Volatile private var lastSignal = 0L
+    @Volatile var lastWeb = 0L; private set
+    private fun clock() = android.os.SystemClock.elapsedRealtime()
+
+    /** Mientras la web pide cosas, el móvil no se duerme (se suelta solo a los 3 minutos sin nada). */
+    private val wake by lazy {
+        App.instance.getSystemService(android.os.PowerManager::class.java)
+            .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "yotuve:pantalla").apply { setReferenceCounted(false) }
+    }
+
+    /** Todo lo que se manda sale por aquí de uno en uno: así llega en orden (un «para» no adelanta a un «reproduce»). */
+    private class Out(val to: String, val body: String, val at: Long)
+    private val outbox = kotlinx.coroutines.channels.Channel<Out>(kotlinx.coroutines.channels.Channel.UNLIMITED)
     private val seq = java.util.concurrent.atomic.AtomicInteger()   // varias respuestas se envían a la vez
 
     private fun prefs() = App.instance.getSharedPreferences("pantalla", Context.MODE_PRIVATE)
 
     fun init() {
         id = prefs().getString("id", null)
+        scope.launch { for (m in outbox) runCatching { deliver(m) } }
         if (id != null) { on = true; listen() }
+        // Al cambiar de red (wifi ↔ datos) la conexión vieja ya no sirve: se rehace al momento
+        runCatching {
+            App.instance.getSystemService(android.net.ConnectivityManager::class.java)
+                .registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+                    private var first = true   // el primer aviso es la red que ya había
+                    override fun onAvailable(network: android.net.Network) { if (first) first = false else if (id != null) listen() }
+                })
+        }
     }
+
+    /** Al abrir la app: si la conexión lleva rato callada (Android la congeló), se rehace sin esperar. */
+    fun wakeUp() { if (id != null && clock() - lastSignal > 25_000) listen() }
 
     /** Texto del QR (JSON {y,t,s}) o el código escrito a mano (12 letras/cifras, con o sin guiones). */
     fun link(text: String): Boolean {
@@ -77,8 +104,9 @@ object Screen {
         prefs().edit().putString("id", c).remove("srv").apply()
         on = true; kind = null; paused = false
         listen()
-        scope.launch { send(JSONObject().put("t", "link").put("name", Build.MODEL ?: "tu móvil")) }
+        hello()
         onWebReady?.invoke()
+        ScreenService.start(App.instance)
         return true
     }
 
@@ -86,8 +114,9 @@ object Screen {
         val old = id
         val had = old != null
         // Con el código viejo por delante: al vincular otra pantalla, el aviso no debe llegarle a la nueva
-        if (old != null) scope.launch { send(JSONObject().put("t", "bye"), old) }
-        job?.cancel(); job = null
+        if (old != null) send(JSONObject().put("t", "bye"), old)
+        job?.cancel(); job = null; call?.cancel()
+        ScreenService.stop(App.instance)
         id = null; on = false; kind = null; paused = false
         prefs().edit().remove("id").apply()
         if (fromWeb) {
@@ -107,57 +136,70 @@ object Screen {
             val a = JSONArray(); st.videos.forEach { a.put(JSONObject().put("h", it.height).put("u", it.url)) }
             o.put("hs", a)
         }
-        scope.launch { send(o) }
+        send(o)
     }
 
     fun playMusic(t: Track, url: String) {
         paused = false; lastId = t.id; lastPos = 0
         val o = JSONObject().put("t", "play").put("mode", "music").put("id", t.id ?: "").put("title", t.title)
             .put("ch", t.artist).put("pos", 0).put("a", url).put("thumb", t.thumb ?: "")
-        scope.launch { send(o) }
+        send(o)
     }
 
     /** pause, play, toggle, seek (v = segundos relativos), seekto (v = segundos), stop. */
     fun cmd(c: String, v: Double? = null) {
         if (c == "pause") paused = true else if (c == "play") paused = false else if (c == "toggle") paused = !paused
-        scope.launch { send(JSONObject().put("t", "cmd").put("c", c).apply { v?.let { put("v", it) } }) }
+        send(JSONObject().put("t", "cmd").put("c", c).apply { v?.let { put("v", it) } })
     }
 
     // ---------- Red
     /** Respuesta a una petición de la web (ver Remote). */
     fun reply(o: JSONObject) = send(o)
+    private fun hello() = send(JSONObject().put("t", "link").put("name", Build.MODEL ?: "tu móvil"))
 
     private fun send(o: JSONObject, to: String? = id) {
         val i = to ?: return
         val s = o.toString()
-        val url = "$SRV/${i}a"
-        if (s.length <= 2800) { post(url, s); return }
+        val now = clock()
+        if (s.length <= 2800) { outbox.trySend(Out(i, s, now)); return }
         // El servicio limita cada mensaje a 4 KB: los enlaces de YouTube son largos, se parten en trozos
         val m = seq.incrementAndGet().toString() + System.currentTimeMillis().toString(36)
         val parts = s.chunked(2400)
-        parts.forEachIndexed { k, p -> post(url, JSONObject().put("p", m).put("i", k).put("n", parts.size).put("d", p).toString()) }
+        parts.forEachIndexed { k, p -> outbox.trySend(Out(i, JSONObject().put("p", m).put("i", k).put("n", parts.size).put("d", p).toString(), now)) }
     }
 
-    private fun post(url: String, body: String) {
-        runCatching {
-            http.newCall(Request.Builder().url(url).post(body.toRequestBody(plain)).build()).execute().use { }
+    /** Entrega un mensaje; si falla la red o el puente pide calma, insiste. Lo que lleva 40 s esperando ya no sirve. */
+    private suspend fun deliver(m: Out) {
+        for (pause in longArrayOf(400, 1500, 4000, 0)) {
+            if (clock() - m.at > 40_000) return
+            val code = runCatching {
+                http.newCall(Request.Builder().url("$SRV/${m.to}a").post(m.body.toRequestBody(plain)).build()).execute().use { it.code }
+            }.getOrDefault(0)
+            if (code in 200..299 || code == 403 || code == 404 || code == 413) return
+            delay(pause)
         }
     }
 
     private fun listen() {
-        job?.cancel()
+        job?.cancel(); call?.cancel()
         val i = id ?: return
+        lastSignal = clock()
         job = scope.launch {
             var wait = 2000L
             while (isActive) {
                 try {
                     val req = Request.Builder().url("$SRV/${i}b/json").build()
-                    http.newCall(req).execute().use { r ->
+                    val c = http.newCall(req)
+                    if (!isActive) return@launch
+                    call = c
+                    c.execute().use { r ->
                         if (!r.isSuccessful) throw java.io.IOException("puente ${r.code}")
                         wait = 2000L
                         val src = r.body?.source() ?: return@use
                         while (isActive) {
                             val line = src.readUtf8Line() ?: break
+                            if (!isActive) return@launch
+                            lastSignal = clock()
                             if (line.isBlank()) continue
                             runCatching { handle(JSONObject(line)) }
                         }
@@ -169,17 +211,22 @@ object Screen {
     }
 
     private fun handle(ev: JSONObject) {
+        if (ev.optString("event") == "open") { hello(); return }   // (re)conectado: la web repite lo que tuviera pendiente
         if (ev.optString("event") != "message") return
         val d = runCatching { JSONObject(ev.optString("message")) }.getOrNull() ?: return
+        lastWeb = clock(); runCatching { wake.acquire(180_000) }
         when (d.optString("t")) {
             "hello" -> {
                 kind = d.optString("kind").ifBlank { null }
-                scope.launch { send(JSONObject().put("t", "link").put("name", Build.MODEL ?: "tu móvil")) }
+                hello()
                 if (d.isNull("playing") || d.optString("playing").isBlank()) onWebReady?.invoke()
             }
             "st" -> {
-                d.optString("id").takeIf(Safe::videoId)?.let { lastId = it }
-                lastPos = d.optLong("pos")
+                val vid = d.optString("id").takeIf(Safe::videoId); val pos = d.optLong("pos")
+                // Lo visto en la web también cuenta para los recomendados
+                if (vid != null && vid == lastId && !Music.active && pos - lastPos in 1..90) WatchTime.add(vid, (pos - lastPos).toInt())
+                if (vid != null) lastId = vid
+                lastPos = pos
                 paused = !d.optBoolean("playing", true)
                 val id = lastId
                 if (id != null && Music.active.not()) Positions.save(id, lastPos * 1000, d.optLong("dur") * 1000)
