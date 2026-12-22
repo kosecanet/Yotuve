@@ -15,7 +15,7 @@
     const e = document.createElement(tag);
     if (attrs) for (const k in attrs) {
       const v = attrs[k]; if (v == null || v === false) continue;
-      if (k === 'class') e.className = v; else if (k === 'text') e.textContent = v;
+      if (k === 'class') e.className = v; else if (k === 'text') e.textContent = v; else if (k === 'icon') YVicon.set(e, v);
       else if (k.slice(0, 2) === 'on') e.addEventListener(k.slice(2), v); else e.setAttribute(k, v === true ? '' : v);
     }
     for (let i = 2; i < arguments.length; i++) { const c = arguments[i]; if (c == null || c === false) continue; e.append(c.nodeType ? c : document.createTextNode(c)); }
@@ -28,7 +28,7 @@
     return (n >= 1e6 ? f(n / 1e6) + ' M' : n >= 1e4 ? Math.round(n / 1e3) + ' mil' : n >= 1e3 ? f(n / 1e3) + ' mil' : String(n)) + ' visualizaciones';
   }
   const subs = (n) => !n ? '' : (n >= 1e6 ? (n / 1e6).toFixed(1).replace('.', ',').replace(',0', '') + ' M' : n >= 1e3 ? Math.round(n / 1e3) + ' mil' : n) + ' suscriptores';
-  const thumb = (id) => 'https://i.ytimg.com/vi/' + id + '/mqdefault.jpg';
+  const thumb = (id) => 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg';
   const cache = {};   // id -> tarjeta (para abrir la ficha con su título al instante)
   function remember(list) { (list || []).forEach((c) => { cache[c.id] = c; }); return list || []; }
   const esc = encodeURIComponent;
@@ -36,16 +36,30 @@
   // ---------- Tarjetas
   function card(c, opt) {
     opt = opt || {};
-    const meta = [c.c, c.v != null ? views(c.v) : null, c.a].filter(Boolean).join(' · ');
+    const meta = [c.v != null ? views(c.v) : null, c.a].filter(Boolean).join(' · ');
     const a = h('a', { class: 'card' + (opt.row ? ' row' : ''), href: '#/watch/' + c.id, title: c.t },
       h('div', { class: 'th' },
         h('img', { src: thumb(c.id), alt: '', loading: 'lazy' }),
         c.d ? h('span', { class: 'dur', text: YV.fmt(c.d) }) : null,
         c.p ? h('div', { class: 'prog' }, h('i', { style: 'width:' + Math.round(c.p * 100) + '%' })) : null),
-      h('div', { class: 'ci' }, h('div', { class: 'ct', text: c.t }), h('div', { class: 'cm', text: meta })));
+      h('div', { class: 'ci' }, h('div', { class: 'ct', text: c.t }), c.c ? h('div', { class: 'cm', text: c.c }) : null, meta ? h('div', { class: 'cm', text: meta }) : null));
     return a;
   }
   function grid(list) { const g = h('div', { class: 'grid' }); remember(list).forEach((c) => g.append(card(c))); return g; }
+  // Fila que se desliza: sin barra, con flechas que aparecen solo si hay más hacia ese lado
+  function scroller(row) {
+    const go = (d) => () => row.scrollBy({ left: d * row.clientWidth * 0.85, behavior: 'smooth' });
+    const l = h('button', { class: 'arr l', icon: 'left', tabindex: '-1', 'aria-label': 'Anteriores', onclick: go(-1) });
+    const r = h('button', { class: 'arr r', icon: 'right', tabindex: '-1', 'aria-label': 'Más', onclick: go(1) });
+    const box = h('div', { class: 'hbox' }, row, l, r);
+    const upd = () => {
+      box.classList.toggle('more-l', row.scrollLeft > 4);
+      box.classList.toggle('more-r', row.scrollLeft + row.clientWidth < row.scrollWidth - 4);
+    };
+    row.addEventListener('scroll', upd, { passive: true });
+    if (window.ResizeObserver) new ResizeObserver(upd).observe(row); else setTimeout(upd, 100);
+    return box;
+  }
   const spinner = (t) => h('div', { class: 'loading' }, h('div', { class: 'spin2' }), t ? h('div', { text: t }) : null);
   function errBox(msg, retry) {
     return h('div', { class: 'err' }, h('div', { text: msg }), retry ? h('button', { text: 'Reintentar', onclick: retry, 'data-f': true }) : null);
@@ -72,7 +86,7 @@
     nav(r.name === 'search' ? '' : r.name);
     if (r.name !== 'search') $('q').value = r.name === 'home' ? '' : $('q').value;
     ({ home: vHome, search: vSearch, watch: vWatch, channel: vChannel, music: vMusic, history: vHistory, config: vConfig }[r.name] || vHome)(r.arg, t);
-    updateMode();
+    updateMode(); paintBar();
     if (TV) setTimeout(() => focusFirst(), 50);
   }
   window.addEventListener('hashchange', render);
@@ -86,7 +100,7 @@
       box.replaceChildren();
       if (d.cont && d.cont.length) {
         box.append(h('h2', { text: 'Seguir viendo' }));
-        const row = h('div', { class: 'hrow' }); remember(d.cont).forEach((c) => row.append(card(c))); box.append(row);
+        const row = h('div', { class: 'hrow' }); remember(d.cont).forEach((c) => row.append(card(c))); box.append(scroller(row));
       }
       box.append(h('h2', { text: 'Recomendados' }), grid(d.items));
     }
@@ -182,7 +196,7 @@
       if (d.desc) { const dd = h('div', { class: 'wd', text: d.desc, tabindex: '0', onclick: () => dd.classList.toggle('open') }); info.append(dd); }
       if (d.com && d.com.length) {
         info.append(h('h3', { text: (d.nc ? d.nc.toLocaleString('es-ES') + ' comentarios' : 'Comentarios') }));
-        d.com.forEach((k) => info.append(h('div', { class: 'cmt' }, h('b', { text: k.a }), h('span', { class: 'cm', text: ' ' + (k.tm || '') }), h('div', { text: k.x }), k.l ? h('div', { class: 'cm', text: '👍 ' + k.l }) : null)));
+        d.com.forEach((k) => info.append(h('div', { class: 'cmt' }, h('b', { text: k.a }), h('span', { class: 'cm', text: ' ' + (k.tm || '') }), h('div', { text: k.x }), k.l ? h('div', { class: 'cm lk', icon: 'up' }, String(k.l)) : null)));
       }
       related = remember(d.rel);
       rel.replaceChildren(h('h3', { text: 'Relacionados' })); related.forEach((r) => rel.append(card(r, { row: true })));
@@ -231,7 +245,8 @@
   // ---------- Ajustes
   function vConfig() {
     const tog = (k, text, def) => {
-      const b = h('button', { class: 'tg', 'data-f': true }); const upd = () => { b.textContent = (pref(k, def) === '1' ? '✔ ' : '✖ ') + text; };
+      const b = h('button', { class: 'tg', role: 'switch', 'data-f': true }, h('span', { text: text }), h('i', { class: 'sw' }));
+      const upd = () => b.setAttribute('aria-checked', pref(k, def) === '1' ? 'true' : 'false');
       b.onclick = () => { setPref(k, pref(k, def) === '1' ? '0' : '1'); upd(); }; upd(); return b;
     };
     view.append(h('div', { class: 'page cfg' }, h('h2', { text: 'Ajustes' }),
@@ -257,16 +272,16 @@
       YV.rpc('music.search', { q: q }, 45000).then((d) => { sres.replaceChildren(); remember(d.items).forEach((c) => sres.append(songRow(c))); if (!d.items.length) sres.append(h('div', { class: 'cm', text: 'Sin resultados' })); })
         .catch((e) => sres.replaceChildren(errBox(e.message))); };
     sin.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doS(); } });
-    right.append(h('div', { class: 'msb' }, sin, SR ? h('button', { text: '🎤', 'aria-label': 'Buscar por voz', 'data-f': true, onclick: () => voice((x) => { sin.value = x; doS(); }) }) : null,
-      h('button', { text: '🔍', 'aria-label': 'Buscar', 'data-f': true, onclick: doS })), sres, h('h3', { text: 'Tu lista' }), h('div', { id: 'mq', class: 'mq' }));
+    right.append(h('div', { class: 'msb' }, sin, SR ? h('button', { icon: 'mic', 'aria-label': 'Buscar por voz', 'data-f': true, onclick: () => voice((x) => { sin.value = x; doS(); }) }) : null,
+      h('button', { icon: 'search', 'aria-label': 'Buscar', 'data-f': true, onclick: doS })), sres, h('h3', { text: 'Tu lista' }), h('div', { id: 'mq', class: 'mq' }));
     paintMusic();
     YV.rpc('music', {}, 20000).then((s) => { if (t === token) setMusic(s); }).catch((e) => { if (t === token) left.replaceChildren(errBox(e.message, () => render())); });
   }
   function songRow(c) {
     return h('div', { class: 'song' }, h('img', { src: thumb(c.id), alt: '', loading: 'lazy' }),
       h('div', { class: 'si' }, h('div', { class: 'ct', text: c.t }), h('div', { class: 'cm', text: [c.c, c.d ? YV.fmt(c.d) : ''].filter(Boolean).join(' · ') })),
-      h('button', { text: '▶', 'aria-label': 'Reproducir al final de la lista', 'data-f': true, onclick: () => mAct('music.playNow', c) }),
-      h('button', { text: '＋', 'aria-label': 'Añadir al final', 'data-f': true, onclick: () => mAct('music.add', c).then(() => toast('Añadida al final')) }));
+      h('button', { icon: 'play', 'aria-label': 'Reproducir al final de la lista', 'data-f': true, onclick: () => mAct('music.playNow', c) }),
+      h('button', { icon: 'plus', 'aria-label': 'Añadir al final', 'data-f': true, onclick: () => mAct('music.add', c).then(() => toast('Añadida al final')) }));
   }
   function paintMusic() {
     const left = $('mleft'), mq = $('mq'); if (!left || !mq) return;
@@ -276,34 +291,35 @@
       h('div', { class: 'mtitle', text: c ? c.t : 'No hay música sonando' }), h('div', { class: 'cm', text: c ? c.c : 'Elige una canción de tu lista o añade otras.' }),
       h('div', { class: 'mseek' }, h('div', { id: 'mseekf' })),
       h('div', { class: 'mctl' },
-        h('button', { text: '🔀', class: M.sh ? 'on' : '', 'aria-label': 'Aleatorio', 'data-f': true, onclick: () => mAct('music.shuffle') }),
-        h('button', { text: '⏮', 'aria-label': 'Anterior', 'data-f': true, onclick: () => mAct('music.prev') }),
-        h('button', { class: 'big', id: 'mbig', text: (mp && !YV.paused) ? '❚❚' : '▶', 'aria-label': 'Reproducir o pausar', 'data-f': true, onclick: () => (mp ? mAct('music.toggle') : (M.i >= 0 ? mAct('music.play', { i: M.i }) : toast('La lista está vacía'))) }),
-        h('button', { text: '⏭', 'aria-label': 'Siguiente', 'data-f': true, onclick: () => mAct('music.next') }),
-        h('button', { text: M.rp === 2 ? '🔂' : '🔁', class: M.rp ? 'on' : '', 'aria-label': 'Repetir', 'data-f': true, onclick: () => mAct('music.repeat') })),
+        h('button', { icon: 'shuffle', class: M.sh ? 'on' : '', 'aria-label': 'Aleatorio', 'data-f': true, onclick: () => mAct('music.shuffle') }),
+        h('button', { icon: 'prev', 'aria-label': 'Anterior', 'data-f': true, onclick: () => mAct('music.prev') }),
+        h('button', { class: 'big', id: 'mbig', icon: (mp && !YV.paused) ? 'pause' : 'play', 'aria-label': 'Reproducir o pausar', 'data-f': true, onclick: () => (mp ? mAct('music.toggle') : (M.i >= 0 ? mAct('music.play', { i: M.i }) : toast('La lista está vacía'))) }),
+        h('button', { icon: 'next', 'aria-label': 'Siguiente', 'data-f': true, onclick: () => mAct('music.next') }),
+        h('button', { icon: M.rp === 2 ? 'repeat1' : 'repeat', class: M.rp ? 'on' : '', 'aria-label': 'Repetir', 'data-f': true, onclick: () => mAct('music.repeat') })),
       h('div', { class: 'mctl' },
-        h('button', { text: '👍', class: r === 1 ? 'on' : '', 'aria-label': 'Me gusta', 'data-f': true, onclick: () => mAct('music.like') }),
-        h('button', { text: '👎', class: r === -1 ? 'on' : '', 'aria-label': 'No me gusta', 'data-f': true, onclick: () => mAct('music.dislike') })),
+        h('button', { icon: 'up', class: r === 1 ? 'on' : '', 'aria-label': 'Me gusta', 'data-f': true, onclick: () => mAct('music.like') }),
+        h('button', { icon: 'down', class: r === -1 ? 'on' : '', 'aria-label': 'No me gusta', 'data-f': true, onclick: () => mAct('music.dislike') })),
       h('label', { class: 'vibe' }, 'Ambiente (para las canciones automáticas)',
         h('input', { type: 'text', value: M.vibe || '', placeholder: 'p. ej. años 80, alegre', 'data-f': true, onchange: (e) => mAct('music.vibe', { v: e.target.value }) })),
       M.st ? h('div', { class: 'cm', text: M.st }) : null);
     mq.replaceChildren();
     M.q.forEach((s, i) => mq.append(h('div', { class: 'song' + (i === M.i ? ' now' : '') },
-      h('div', { class: 'qn', text: i === M.i ? '▶' : String(i + 1) }),
+      h('div', { class: 'qn', icon: i === M.i ? 'eq' : null, text: i === M.i ? null : String(i + 1) }),
       h('img', { src: thumb(s.id), alt: '', loading: 'lazy' }),
       h('a', { class: 'si', href: '#/music', tabindex: '0', onclick: (e) => { e.preventDefault(); mAct('music.play', { i: i }); } },
         h('div', { class: 'ct', text: s.t }), h('div', { class: 'cm', text: (s.x ? 'automática · ' : '') + s.c })),
-      h('button', { text: '✕', 'aria-label': 'Quitar', 'data-f': true, onclick: () => mAct('music.remove', { i: i }) }))));
-    const now = mq.querySelector('.now'); if (now && !mq.dataset.seen) { mq.dataset.seen = '1'; now.scrollIntoView({ block: 'center' }); }
+      h('button', { icon: 'x', 'aria-label': 'Quitar', 'data-f': true, onclick: () => mAct('music.remove', { i: i }) }))));
+    const now = mq.querySelector('.now'); if (now && !mq.dataset.seen) { mq.dataset.seen = '1'; if (window.innerWidth > 900) now.scrollIntoView({ block: 'center' }); }
   }
 
   // Barra de música (abajo en todas las pantallas)
   function paintBar() {
     const bar = $('mbar'), c = mcur(), mp = YV.cur && YV.cur.mode === 'music';
-    const show = !!(c && (mp || M.on)); bar.classList.toggle('hidden', !show); document.body.classList.toggle('has-mbar', show);
+    const video = YV.cur && !mp;   // con un vídeo puesto, o en la propia página de Música, la barra sobra
+    const show = !!(c && !video && (mp || M.on) && route.name !== 'music'); bar.classList.toggle('hidden', !show); document.body.classList.toggle('has-mbar', show);
     if (!show) return;
     $('mart').src = 'https://i.ytimg.com/vi/' + c.id + '/default.jpg'; $('mttl').textContent = c.t; $('msub').textContent = c.c;
-    $('m-play').textContent = (mp && !YV.paused) ? '❚❚' : '▶'; $('m-like').classList.toggle('on', (M.r[c.id] || 0) === 1);
+    YVicon.set($('m-play'), (mp && !YV.paused) ? 'pause' : 'play'); $('m-like').classList.toggle('on', (M.r[c.id] || 0) === 1);
     updateMode();
   }
   $('m-prev').onclick = () => mAct('music.prev'); $('m-next').onclick = () => mAct('music.next');
@@ -313,7 +329,7 @@
 
   YV.on.tick = (s) => {
     const f = s.dur ? Math.min(100, s.pos / s.dur * 100) + '%' : '0%';
-    if (YV.cur && YV.cur.mode === 'music') { const a = $('mfill'), b = $('mseekf'); if (a) a.style.width = f; if (b) b.style.width = f; const big = $('mbig'); if (big) big.textContent = s.paused ? '▶' : '❚❚'; $('m-play').textContent = s.paused ? '▶' : '❚❚'; }
+    if (YV.cur && YV.cur.mode === 'music') { const a = $('mfill'), b = $('mseekf'); if (a) a.style.width = f; if (b) b.style.width = f; const big = $('mbig'); if (big) YVicon.set(big, s.paused ? 'play' : 'pause'); YVicon.set($('m-play'), s.paused ? 'play' : 'pause'); }
   };
 
   // ---------- Reproductor: pantalla completa, junto a la ficha o en miniatura
@@ -364,7 +380,7 @@
   // ---------- Teclado y mando a distancia
   function visible(e) { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; }
   function focusables() {
-    return Array.from(document.querySelectorAll('#shell a[href], #shell button, #shell input, #shell [tabindex="0"], #player.mode-full button')).filter((e) => !e.disabled && visible(e));
+    return Array.from(document.querySelectorAll('#shell a[href], #shell button:not(.arr), #shell input, #shell [tabindex="0"], #player.mode-full button')).filter((e) => !e.disabled && visible(e));
   }
   function focusFirst() { const f = focusables().find((e) => e.closest('#view')) || focusables()[0]; if (f) f.focus({ preventScroll: true }); }
   function spatial(dir) {

@@ -2,6 +2,15 @@
 
 La sección de arriba es la de la próxima versión: se usa como notas al publicar.
 
+## 22/12/2026 · Web con nuevo diseño y desvinculación fiable
+
+- La web estrena diseño: tipografía Figtree (incluida en la página), iconos dibujados en vez de emojis, tarjetas más
+  grandes, barras de desplazamiento discretas, «Seguir viendo» con flechas y barra de música flotante.
+- Al desvincular desde la web, el móvil se entera siempre: si no estaba conectado en ese momento, el aviso se repite
+  hasta que le llega. El móvil muestra un mensaje y deja de usar la pantalla.
+- El móvil detecta en menos de un minuto si su conexión con la pantalla se ha cortado (por ejemplo al pasar de wifi a
+  datos) y la rehace solo.
+
 ## 22/12/2026 · Auditoría de seguridad y repaso del código
 
 Seguridad

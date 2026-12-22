@@ -29,7 +29,10 @@ object Screen {
     private const val SRV = "https://yotuve.canetloroig.info"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val plain = "text/plain; charset=utf-8".toMediaType()
-    private val http by lazy { Http.client.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).build() }
+    private val http by lazy {
+        // El puente da señales cada 20 s: si pasan 50 sin nada, la conexión está muerta (cambio de wifi a datos…) y se rehace
+        Http.client.newBuilder().readTimeout(50, TimeUnit.SECONDS).build()
+    }
 
     /** Hay una pantalla vinculada: lo que se reproduce va a ella y el móvil hace de mando. */
     var on by mutableStateOf(false); private set
@@ -79,7 +82,7 @@ object Screen {
         return true
     }
 
-    fun unlink(silent: Boolean = false) {
+    fun unlink(silent: Boolean = false, fromWeb: Boolean = false) {
         val old = id
         val had = old != null
         // Con el código viejo por delante: al vincular otra pantalla, el aviso no debe llegarle a la nueva
@@ -87,7 +90,11 @@ object Screen {
         job?.cancel(); job = null
         id = null; on = false; kind = null; paused = false
         prefs().edit().remove("id").apply()
-        if (had && !silent) onUnlinked?.invoke()
+        if (fromWeb) {
+            // Se ha cortado allí: se avisa aquí, sin que el móvil se ponga a sonar por su cuenta
+            if (Music.active) Music.stop()
+            android.widget.Toast.makeText(App.instance, "La pantalla web se ha desvinculado", android.widget.Toast.LENGTH_LONG).show()
+        } else if (had && !silent) onUnlinked?.invoke()
     }
 
     // ---------- Lo que se manda a la web
@@ -178,7 +185,7 @@ object Screen {
                 if (id != null && Music.active.not()) Positions.save(id, lastPos * 1000, d.optLong("dur") * 1000)
             }
             "rpc" -> Remote.handle(d)
-            "bye" -> scope.launch(Dispatchers.Main) { unlink() }     // desvinculada desde la web
+            "bye" -> { val from = id; scope.launch(Dispatchers.Main) { if (from != null && id == from) unlink(fromWeb = true) } }   // desvinculada desde la web
             "end" -> finished(d.optString("id"), null)
             "err" -> finished(d.optString("id"), "La pantalla no pudo reproducir esa canción, paso a la siguiente")
         }

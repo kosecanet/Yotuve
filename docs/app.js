@@ -116,7 +116,21 @@
   function unlinkLocal() {
     stopPlayback(true); linked = false; set('yv_linked', '0'); ID = newId(); set('yv_id', ID); drawQr(); connect(); home();
   }
-  YV.unlink = function () { send({ t: 'bye' }); unlinkLocal(); };
+  YV.unlink = function () { byes.push({ id: ID, ts: Date.now() }); saveByes(); flushByes(); unlinkLocal(); };
+
+  // Despedidas pendientes: si el móvil no estaba escuchando al desvincular, se repite el aviso hasta que lo reciba.
+  // El puente contesta cuántos escuchaban («escuchando»); se deja de insistir a los 7 días.
+  let byes = []; try { byes = JSON.parse(get('yv_byes') || '[]').filter((b) => b && /^[a-z0-9]{12}$/.test(b.id)); } catch (e) { byes = []; }
+  const saveByes = () => set('yv_byes', JSON.stringify(byes));
+  function flushByes() {
+    byes = byes.filter((b) => Date.now() - b.ts < 7 * 864e5).slice(-10); saveByes();
+    byes.slice().forEach((b) => {
+      fetch(SRV + '/' + b.id + 'b', { method: 'POST', body: '{"t":"bye"}' }).then((r) => r.json())
+        .then((r) => { if (r.escuchando > 0) { byes = byes.filter((x) => x.id !== b.id); saveByes(); } }).catch(() => {});
+    });
+  }
+  setInterval(() => { if (byes.length) flushByes(); }, 15000);
+  if (byes.length) flushByes();
 
   // ---------- Reproducción
   const vid = $('vid'), aud = $('aud'), player = $('player');
@@ -179,7 +193,7 @@
     YV.pos = pos; YV.dur = dur; YV.paused = m.paused;
     $('fill').style.width = dur ? Math.min(100, pos / dur * 100) + '%' : '0';
     $('tcur').textContent = fmt(pos); $('tdur').textContent = fmt(dur);
-    $('b-play').textContent = m.paused ? '▶' : '❚❚';
+    YVicon.set($('b-play'), m.paused ? 'play' : 'pause');
     player.classList.toggle('paused', m.paused);
     emit('tick', { pos: pos, dur: dur, paused: m.paused });
     if (!m.paused && Date.now() - lastSt > 60000) report('st');   // como mucho cada minuto
@@ -259,7 +273,7 @@
     const r = $('bar').getBoundingClientRect(), dur = master().duration || 0;
     if (dur) YV.seekTo((e.clientX - r.left) / r.width * dur);
   });
-  $('reset').onclick = (e) => { e.preventDefault(); unlinkLocal(); };
+  $('reset').onclick = (e) => { e.preventDefault(); YV.unlink(); };
 
   YV.srv = SRV;
   drawQr(); home(); connect();
