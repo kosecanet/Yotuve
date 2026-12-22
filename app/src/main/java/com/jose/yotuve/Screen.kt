@@ -25,7 +25,8 @@ import java.util.concurrent.TimeUnit
  * yotuve (carpeta puente/, en tu Debian; pub/sub por HTTP): el móvil escribe en "<id>a" y lee "<id>b"; la web al revés.
  */
 object Screen {
-    private const val DEFAULT_SRV = "https://yotuve.canetloroig.info"
+    /** Único puente con el que habla la app: un QR no puede llevarla a otro servidor. */
+    private const val SRV = "https://yotuve.canetloroig.info"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val plain = "text/plain; charset=utf-8".toMediaType()
     private val http by lazy { Http.client.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).build() }
@@ -46,33 +47,31 @@ object Screen {
     var onWebReady: (() -> Unit)? = null
     var onUnlinked: (() -> Unit)? = null
 
-    private var id: String? = null
-    private var srv = DEFAULT_SRV
+    @Volatile private var id: String? = null
     private var job: Job? = null
-    private var seq = 0
+    private val seq = java.util.concurrent.atomic.AtomicInteger()   // varias respuestas se envían a la vez
 
     private fun prefs() = App.instance.getSharedPreferences("pantalla", Context.MODE_PRIVATE)
 
     fun init() {
         id = prefs().getString("id", null)
-        srv = prefs().getString("srv", DEFAULT_SRV) ?: DEFAULT_SRV
         if (id != null) { on = true; listen() }
     }
 
     /** Texto del QR (JSON {y,t,s}) o el código escrito a mano (12 letras/cifras, con o sin guiones). */
     fun link(text: String): Boolean {
-        var code: String? = null; var server = DEFAULT_SRV
+        var code: String? = null
         val t = text.trim()
         if (t.startsWith("{")) {
             runCatching { JSONObject(t) }.getOrNull()?.let { o ->
                 code = o.optString("t").ifBlank { null }
-                o.optString("s").takeIf { it.startsWith("https://") }?.let { server = it.trimEnd('/') }
+                if (o.optString("s", SRV).trimEnd('/') != SRV) return false
             }
         } else code = t.lowercase().replace("-", "").replace(" ", "")
         val c = code?.takeIf { Regex("[a-z0-9]{12}").matches(it) } ?: return false
         unlink(silent = true)
-        id = c; srv = server
-        prefs().edit().putString("id", c).putString("srv", server).apply()
+        id = c
+        prefs().edit().putString("id", c).remove("srv").apply()
         on = true; kind = null; paused = false
         listen()
         scope.launch { send(JSONObject().put("t", "link").put("name", Build.MODEL ?: "tu móvil")) }
@@ -81,8 +80,10 @@ object Screen {
     }
 
     fun unlink(silent: Boolean = false) {
-        val had = id != null
-        if (had) scope.launch { runCatching { send(JSONObject().put("t", "bye")) } }
+        val old = id
+        val had = old != null
+        // Con el código viejo por delante: al vincular otra pantalla, el aviso no debe llegarle a la nueva
+        if (old != null) scope.launch { send(JSONObject().put("t", "bye"), old) }
         job?.cancel(); job = null
         id = null; on = false; kind = null; paused = false
         prefs().edit().remove("id").apply()
@@ -119,13 +120,13 @@ object Screen {
     /** Respuesta a una petición de la web (ver Remote). */
     fun reply(o: JSONObject) = send(o)
 
-    private fun send(o: JSONObject) {
-        val i = id ?: return
+    private fun send(o: JSONObject, to: String? = id) {
+        val i = to ?: return
         val s = o.toString()
-        val url = "$srv/${i}a"
+        val url = "$SRV/${i}a"
         if (s.length <= 2800) { post(url, s); return }
         // El servicio limita cada mensaje a 4 KB: los enlaces de YouTube son largos, se parten en trozos
-        val m = (++seq).toString() + System.currentTimeMillis().toString(36)
+        val m = seq.incrementAndGet().toString() + System.currentTimeMillis().toString(36)
         val parts = s.chunked(2400)
         parts.forEachIndexed { k, p -> post(url, JSONObject().put("p", m).put("i", k).put("n", parts.size).put("d", p).toString()) }
     }
@@ -143,9 +144,9 @@ object Screen {
             var wait = 2000L
             while (isActive) {
                 try {
-                    val req = Request.Builder().url("$srv/${i}b/json").build()
+                    val req = Request.Builder().url("$SRV/${i}b/json").build()
                     http.newCall(req).execute().use { r ->
-                        if (!r.isSuccessful) throw java.io.IOException("ntfy ${r.code}")
+                        if (!r.isSuccessful) throw java.io.IOException("puente ${r.code}")
                         wait = 2000L
                         val src = r.body?.source() ?: return@use
                         while (isActive) {
@@ -170,15 +171,30 @@ object Screen {
                 if (d.isNull("playing") || d.optString("playing").isBlank()) onWebReady?.invoke()
             }
             "st" -> {
-                lastId = d.optString("id").ifBlank { lastId }
+                d.optString("id").takeIf(Safe::videoId)?.let { lastId = it }
                 lastPos = d.optLong("pos")
                 paused = !d.optBoolean("playing", true)
                 val id = lastId
                 if (id != null && Music.active.not()) Positions.save(id, lastPos * 1000, d.optLong("dur") * 1000)
             }
             "rpc" -> Remote.handle(d)
-            "end" -> onEnded?.invoke(d.optString("id"))
-            "err" -> onError?.invoke(d.optString("id"))
+            "bye" -> scope.launch(Dispatchers.Main) { unlink() }     // desvinculada desde la web
+            "end" -> finished(d.optString("id"), null)
+            "err" -> finished(d.optString("id"), "La pantalla no pudo reproducir esa canción, paso a la siguiente")
+        }
+    }
+
+    /** Acabó o falló en la web. La música sigue desde aquí: así avanza aunque la pantalla de la app esté cerrada. */
+    private fun finished(id: String, error: String?) {
+        scope.launch(Dispatchers.Main) {
+            when {
+                Music.active -> if (Music.current?.id == id) {
+                    if (error != null) { Music.status = error; Music.skipFailed() }
+                    else { Music.played(); if (Music.repeat == 2) Music.playAt(Music.index) else Music.next() }
+                }
+                error == null -> onEnded?.invoke(id)
+                else -> onError?.invoke(id)
+            }
         }
     }
 }

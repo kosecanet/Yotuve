@@ -42,7 +42,7 @@ internal fun detailsFrom(j: JSONObject, v: Video, comments: List<Comment>): Deta
     )
 }
 
-private val commentsCache = HashMap<String, List<Comment>>()
+private val commentsCache = Lru<String, List<Comment>>(30)
 
 /**
  * Comentarios más destacados, de [max] en [max] (20 → 60 → 150…). yt-dlp no puede seguir donde lo
@@ -71,7 +71,7 @@ suspend fun Repo.comments(v: Video, max: Int = 20): List<Comment> = withContext(
     list
 }
 
-private val avatarCache = HashMap<String, String?>()
+private val avatarCache = Lru<String, String?>(200)
 
 /**
  * Avatar del canal sin lanzar yt-dlp: se lee la etiqueta og:image de la página del canal (muy ligero).
@@ -95,7 +95,8 @@ suspend fun Repo.channelAvatar(channelId: String): String? = withContext(Dispatc
 
 /** Página de un canal: avatar, banner, suscriptores, descripción y últimos vídeos. */
 suspend fun Repo.channel(url: String, start: Int = 1): ChannelInfo = withContext(Dispatchers.IO) {
-    val base = url.trimEnd('/').removeSuffix("/videos").removeSuffix("/featured")
+    val safe = Safe.youtubeUrl(url) ?: throw IllegalArgumentException("No es un canal de YouTube")
+    val base = safe.trimEnd('/').removeSuffix("/videos").removeSuffix("/featured")
     val req = YoutubeDLRequest("$base/videos").apply {
         addOption("--flat-playlist"); addOption("-J")
         addOption("--playlist-items", "$start-${start + 29}")   // de 30 en 30

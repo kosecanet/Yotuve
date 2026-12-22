@@ -15,7 +15,7 @@ import java.net.URL
  */
 object Innertube {
     private const val VERSION = "2.20251110.00.00"
-    private val conts = HashMap<String, String?>()   // página siguiente de cada búsqueda
+    private val conts = Lru<String, String?>(40)   // página siguiente de cada búsqueda
 
     private fun lang() = java.util.Locale.getDefault().language.ifBlank { "es" }
     private fun country() = java.util.Locale.getDefault().country.ifBlank { "ES" }
@@ -317,7 +317,7 @@ object Innertube {
     /** Etiquetas, descripción, categoría y año de un vídeo/canción (petición ligera). */
     data class Meta(val tags: List<String>, val description: String, val category: String, val year: Int?)
 
-    private val metaCache = HashMap<String, Meta>()
+    private val metaCache = Lru<String, Meta>(200)
 
     suspend fun meta(id: String): Meta? = withContext(Dispatchers.IO) {
         synchronized(metaCache) { metaCache[id] }?.let { return@withContext it }

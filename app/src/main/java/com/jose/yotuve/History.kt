@@ -17,7 +17,7 @@ object History {
         }
     }.getOrDefault(emptyList())
 
-    fun add(v: Video) {
+    @Synchronized fun add(v: Video) {
         val all = (listOf(v) + list().filter { it.id != v.id }).take(50)
         val arr = JSONArray()
         all.forEach { arr.put(JSONObject().put("id", it.id).put("t", it.title).put("c", it.channel)) }
@@ -47,7 +47,7 @@ object Searches {
         List(arr.length()) { arr.getString(it) }.take(n)
     }.getOrDefault(emptyList())
 
-    fun add(q: String) {
+    @Synchronized fun add(q: String) {
         val t = q.trim().take(80)
         if (t.length < 3) return
         val all = (listOf(t) + list().filter { !it.equals(t, ignoreCase = true) }).take(20)

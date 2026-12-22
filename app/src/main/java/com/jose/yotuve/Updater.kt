@@ -17,6 +17,7 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 
 /**
  * Autoactualización desde las Releases de github.com/kosecanet/Yotuve.
@@ -25,9 +26,11 @@ import java.net.URL
  */
 object Updater {
     private const val API = "https://api.github.com/repos/kosecanet/Yotuve/releases/latest"
+    /** Solo se descarga de las Releases de este repositorio. */
+    private const val DOWNLOADS = "https://github.com/kosecanet/Yotuve/releases/download/"
 
     sealed class State {
-        data class Available(val version: Int, val url: String, val sizeMb: Int) : State()
+        data class Available(val version: Int, val url: String, val sizeMb: Int, val size: Long, val sha256: String) : State()
         data class Downloading(val version: Int, val progress: Float) : State()
         data class Ready(val version: Int, val file: File) : State()
     }
@@ -47,14 +50,21 @@ object Updater {
             if (c.responseCode != 200) return@withContext   // repositorio privado o sin releases
             val j = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
             val version = Regex("""\d+""").find(j.optString("tag_name"))?.value?.toIntOrNull() ?: return@withContext
-            if (version <= currentVersion(ctx)) return@withContext
+            if (version <= currentVersion(ctx)) {
+                File(ctx.cacheDir, "updates").deleteRecursively()   // el instalador de la versión ya puesta sobra
+                return@withContext
+            }
             // APK adecuado para este móvil (arm64 normalmente); si no, el universal
             val assets = j.getJSONArray("assets")
             val list = (0 until assets.length()).map { assets.getJSONObject(it) }.filter { it.optString("name").endsWith(".apk") }
             val abi = Build.SUPPORTED_ABIS.firstOrNull() ?: ""
             val a = list.firstOrNull { abi.isNotEmpty() && abi in it.optString("name") }
                 ?: list.firstOrNull { "universal" in it.optString("name") } ?: list.firstOrNull() ?: return@withContext
-            state = State.Available(version, a.getString("browser_download_url"), (a.optLong("size") / 1_048_576).toInt())
+            val url = a.getString("browser_download_url"); val size = a.optLong("size")
+            // Huella que publica GitHub para el fichero: sin ella no se ofrece la actualización
+            val sha = a.optString("digest").removePrefix("sha256:").lowercase()
+            if (!url.startsWith(DOWNLOADS) || size <= 0 || !Regex("[0-9a-f]{64}").matches(sha)) return@withContext
+            state = State.Available(version, url, (size / 1_048_576).toInt(), size, sha)
             // Con wifi (red sin límite de datos) se descarga ya, sin preguntar
             val cm = ctx.getSystemService(ConnectivityManager::class.java)
             if (!cm.isActiveNetworkMetered) download(ctx)
@@ -67,17 +77,24 @@ object Updater {
             val dir = File(ctx.cacheDir, "updates").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
             val out = File(dir, "yotuve-${av.version}.apk")
             state = State.Downloading(av.version, 0f)
-            val c = (URL(av.url).openConnection() as HttpURLConnection).apply { setRequestProperty("User-Agent", "yotuve") }
-            val total = c.contentLengthLong.coerceAtLeast(1)
+            val c = (URL(av.url).openConnection() as HttpURLConnection).apply {
+                setRequestProperty("User-Agent", "yotuve"); connectTimeout = 10_000; readTimeout = 20_000
+            }
+            val md = MessageDigest.getInstance("SHA-256")
+            var shown = 0
             c.inputStream.use { inp ->
                 out.outputStream().use { o ->
                     val buf = ByteArray(64 * 1024); var done = 0L; var n: Int
                     while (inp.read(buf).also { n = it } > 0) {
-                        o.write(buf, 0, n); done += n
-                        state = State.Downloading(av.version, done.toFloat() / total)
+                        o.write(buf, 0, n); md.update(buf, 0, n); done += n
+                        check(done <= av.size) { "fichero más grande de lo esperado" }
+                        val pct = (done * 100 / av.size).toInt()
+                        if (pct != shown) { shown = pct; state = State.Downloading(av.version, pct / 100f) }   // sin repintar en cada trozo
                     }
                 }
             }
+            // Si el fichero llegó cortado o cambiado, no se instala
+            if (md.digest().joinToString("") { "%02x".format(it) } != av.sha256) { out.delete(); error("huella incorrecta") }
             state = State.Ready(av.version, out)
         } catch (_: Exception) { state = av }
     }

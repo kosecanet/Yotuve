@@ -4,7 +4,8 @@
 (function () {
   'use strict';
   const $ = (id) => document.getElementById(id);
-  const DEFAULT_SRV = window.YOTUVE_SRV || 'https://yotuve.canetloroig.info';
+  // El puente no se puede cambiar desde la dirección de la página: un enlace trampa se llevaría el código vinculado
+  const SRV = (window.YOTUVE_SRV || 'https://yotuve.canetloroig.info').replace(/\/+$/, '');
   const LS = (() => { try { return window.localStorage; } catch (e) { return null; } })();
   const get = (k) => { try { return LS && LS.getItem(k); } catch (e) { return null; } };
   const set = (k, v) => { try { LS && LS.setItem(k, v); } catch (e) {} };
@@ -31,8 +32,6 @@
     const a = new Uint32Array(12); (window.crypto || window.msCrypto).getRandomValues(a);
     return Array.from(a, (n) => ALPHA[n % ALPHA.length]).join('');
   }
-  const q = new URLSearchParams(location.search);
-  let SRV = (q.get('srv') || DEFAULT_SRV).replace(/\/+$/, '');
   let ID = get('yv_id');
   if (!ID || !/^[a-z0-9]{12}$/.test(ID)) { ID = newId(); set('yv_id', ID); }
   let linked = get('yv_linked') === '1';
@@ -57,13 +56,16 @@
   YV.linked = () => linked;
 
   // ---------- Enlace con el móvil
-  let es = null;
-  const parts = {};
+  let es = null, esT = 0, esWait = 2000;
+  let parts = {};
   function connect() {
     if (es) es.close();
+    clearTimeout(esT); parts = {};   // los mensajes a medias de la conexión anterior ya no se completarán
     es = new EventSource(SRV + '/' + ID + 'a/sse');
-    es.onopen = () => { setNet(linked ? 'Conectado' : 'Esperando al móvil…', linked ? 'ok' : ''); send({ t: 'hello', kind: KIND, w: screen.width, h: screen.height, playing: YV.cur ? YV.cur.id : null }); emit('conn', true); };
-    es.onerror = () => { setNet('Sin conexión con el puente; reintentando…', 'bad'); emit('conn', false); };
+    es.onopen = () => { esWait = 2000; setNet(linked ? 'Conectado' : 'Esperando al móvil…', linked ? 'ok' : ''); send({ t: 'hello', kind: KIND, w: screen.width, h: screen.height, playing: YV.cur ? YV.cur.id : null }); emit('conn', true); };
+    es.onerror = () => { setNet('Sin conexión con el puente; reintentando…', 'bad'); emit('conn', false);
+      // Si el puente contesta con un error, el navegador se rinde: se vuelve a intentar desde aquí
+      if (es.readyState === 2) { clearTimeout(esT); esT = setTimeout(connect, esWait); esWait = Math.min(esWait * 2, 60000); } };
     es.onmessage = (ev) => {
       let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
       if (m.event && m.event !== 'message') return;
@@ -72,8 +74,10 @@
     };
   }
   function handlePart(d) {
+    if (!(d.n > 0 && d.n <= 200 && d.i >= 0 && d.i < d.n) || typeof d.d !== 'string') return;
+    const ks = Object.keys(parts); if (!parts[d.p] && ks.length >= 30) delete parts[ks[0]];   // no acumular mensajes incompletos
     const e = parts[d.p] || (parts[d.p] = { n: d.n, got: 0, a: [] });
-    if (!e.a[d.i]) { e.a[d.i] = d.d; e.got++; }
+    if (e.a[d.i] === undefined) { e.a[d.i] = d.d; e.got++; }
     if (e.got >= e.n) { delete parts[d.p]; try { handle(JSON.parse(e.a.join(''))); } catch (x) {} }
   }
   function send(o) {
@@ -116,7 +120,7 @@
 
   // ---------- Reproducción
   const vid = $('vid'), aud = $('aud'), player = $('player');
-  let sep = false, lastSt = 0, hideT = 0, syncT = 0;
+  let sep = false, lastSt = 0, hideT = 0, syncT = 0, lock = null;
   const isMusic = () => !!(YV.cur && YV.cur.mode === 'music');
   const master = () => isMusic() ? aud : vid;
   YV.master = master;
@@ -156,6 +160,7 @@
     clearInterval(syncT);
     [vid, aud].forEach((e) => { try { e.pause(); } catch (x) {} e.removeAttribute('src'); try { e.load(); } catch (x) {} });
     const had = YV.cur; YV.cur = null;
+    if (lock) { lock.release().catch(() => {}); lock = null; }   // sin nada sonando, la pantalla puede apagarse
     player.classList.add('hidden');
     if (!silent && had) emit('stop', had);
   }
@@ -229,7 +234,13 @@
     const d = document, el = d.documentElement;
     if (d.fullscreenElement) d.exitFullscreen(); else if (el.requestFullscreen) el.requestFullscreen().catch(() => {});
   };
-  async function wake() { try { if (navigator.wakeLock) await navigator.wakeLock.request('screen'); } catch (e) {} }
+  async function wake() {
+    try {
+      if (!navigator.wakeLock || (lock && !lock.released)) return;
+      const l = await navigator.wakeLock.request('screen');
+      if (YV.cur && !lock) lock = l; else if (l !== lock) l.release().catch(() => {});
+    } catch (e) {}
+  }
   document.addEventListener('visibilitychange', () => { if (!document.hidden && YV.cur) wake(); });
 
   player.addEventListener('mousemove', poke);
@@ -252,5 +263,4 @@
 
   YV.srv = SRV;
   drawQr(); home(); connect();
-  setInterval(() => { if (YV.cur) tick(); }, 1000);
 })();

@@ -55,7 +55,8 @@
   let token = 0, route = { name: 'home' }, lastRoute = null;
   function parse() {
     const p = (location.hash || '#/').replace(/^#\/?/, '').split('/');
-    const n = p[0] || 'home', arg = decodeURIComponent(p.slice(1).join('/') || '');
+    const n = p[0] || 'home', raw = p.slice(1).join('/');
+    let arg = raw; try { arg = decodeURIComponent(raw); } catch (e) {}
     return { name: n, arg: arg };
   }
   function nav(name) { document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('on', a.dataset.nav === name)); }
@@ -316,7 +317,7 @@
   };
 
   // ---------- Reproductor: pantalla completa, junto a la ficha o en miniatura
-  let mode = null, wantFull = false;
+  let mode = null, wantFull = false, lastCss = '';
   function setMode(m) {
     if (mode === m) return; mode = m;
     player.classList.remove('mode-full', 'mode-stage', 'mode-mini'); player.classList.add('mode-' + m);
@@ -334,7 +335,8 @@
     if (mode !== 'stage' || player.classList.contains('hidden')) return;
     const st = $('stage'); if (!st) { setMode('mini'); return; }
     const r = st.getBoundingClientRect();
-    player.style.cssText = 'left:' + r.left + 'px;top:' + r.top + 'px;width:' + r.width + 'px;height:' + r.height + 'px';
+    const css = 'left:' + r.left + 'px;top:' + r.top + 'px;width:' + r.width + 'px;height:' + r.height + 'px';
+    if (css !== lastCss || !player.style.width) { lastCss = css; player.style.cssText = css; }   // solo si se ha movido
   }, 100);
 
   YV.on.play = (d) => {

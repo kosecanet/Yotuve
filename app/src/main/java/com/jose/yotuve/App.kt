@@ -26,6 +26,7 @@ class App : Application() {
         }
         scope.launch { kotlinx.coroutines.delay(3000); Updater.check(this@App) }   // ¿hay versión nueva de yotuve?
         // Deja abierta la conexión con YouTube (DNS + cifrado): el primer vídeo arranca antes
+        Music.load()     // la lista ya está cargada aunque quien la pida sea el coche o la pantalla web
         Screen.init()
         scope.launch(kotlinx.coroutines.Dispatchers.IO) { Http.warmUp(); runCatching { Innertube.init() } }
         scope.launch {
@@ -84,9 +85,18 @@ class App : Application() {
          */
         private const val PERMITS = 16
         val gate = kotlinx.coroutines.sync.Semaphore(PERMITS)
+        private val exclusiveLock = kotlinx.coroutines.sync.Mutex()
+        /**
+         * De uno en uno (dos a la vez se repartirían los permisos y se esperarían para siempre) y devolviendo
+         * siempre los permisos tomados, aunque se cancele a medias.
+         */
         suspend fun <T> exclusive(block: () -> T): T {
-            repeat(PERMITS) { gate.acquire() }
-            try { return block() } finally { repeat(PERMITS) { gate.release() } }
+            exclusiveLock.lock()
+            var taken = 0
+            try {
+                repeat(PERMITS) { gate.acquire(); taken++ }
+                return block()
+            } finally { repeat(taken) { gate.release() }; exclusiveLock.unlock() }
         }
         @Volatile private var lastForced = 0L
         /** Si YouTube ha cambiado y yt-dlp falla, fuerza una actualización (como mucho cada 10 min). */

@@ -60,7 +60,12 @@ object Music {
     // ---------- Guardar / cargar la lista
     private fun prefs() = App.instance.getSharedPreferences("musica", Context.MODE_PRIVATE)
 
+    private var loaded = false
+
+    /** Lee la lista guardada (una sola vez: después manda la que está en memoria). */
     fun load() {
+        if (loaded) return
+        loaded = true
         runCatching {
             val a = JSONArray(prefs().getString("cola", "[]"))
             queue = List(a.length()) { i ->
@@ -140,7 +145,7 @@ object Music {
 
     // ---------- Reproducción
     private var watcher: Job? = null
-    private var listenerAdded = false
+    private var listened: ExoPlayer? = null   // reproductor al que ya se escucha (el servicio puede crear otro)
     private var fadingOut = false
     private var preloaded: Pair<Int, androidx.media3.exoplayer.source.MediaSource>? = null
 
@@ -180,7 +185,7 @@ object Music {
     private val retried = HashSet<String>()
 
     /** Enlace de audio de cada canción preparada (para mandarlo a la pantalla web vinculada). */
-    private val urls = HashMap<String, String>()
+    private val urls = Lru<String, String>(100)
 
     private fun nextIndex(from: Int = index): Int? {
         if (queue.isEmpty()) return null
@@ -376,7 +381,7 @@ object Music {
                 // Un reintento con otro método antes de rendirse
                 val again = if (t?.id != null && retried.add(t.id)) { status = "Reintentando \"${t.title}\"…"; loading = true; source(i, retry = true).also { loading = false } } else null
                 if (index != i) return@launch
-                if (again == null) { status = "No se pudo \"${t?.title}\"${lastFail?.let { " ($it)" } ?: ""}, paso a la siguiente"; next(); return@launch }
+                if (again == null) { status = "No se pudo \"${t?.title}\"${lastFail?.let { " ($it)" } ?: ""}, paso a la siguiente"; skipFailed(); return@launch }
                 status = null
                 startSource(p, again, i); return@launch
             }
@@ -391,7 +396,8 @@ object Music {
             PlayerHolder.loadedId = "music"; PlayerHolder.loadedUrl = null
             status = null; p.stop(); p.volume = 1f; fadingOut = false
             Screen.playMusic(tr, u)
-            startWatcher(); ensureNext(); preloadNext()
+            watcher?.cancel()   // aquí no suena nada: no hay final que vigilar
+            ensureNext(); preloadNext()
             return
         }
         PlayerHolder.loadedId = "music"; PlayerHolder.loadedUrl = null
@@ -429,6 +435,17 @@ object Music {
         } else stop()
     }
 
+    private var failsInRow = 0
+    /** Una canción ha sonado bien: se olvidan los fallos anteriores. */
+    fun played() { failsInRow = 0 }
+
+    /** La canción actual falló: a la siguiente. Tras 4 fallos seguidos (sin conexión, YouTube caído…) se para. */
+    fun skipFailed() {
+        if (++failsInRow < 4) { next(); return }
+        failsInRow = 0; stop()
+        status = "Varias canciones seguidas han fallado: comprueba la conexión e inténtalo de nuevo"
+    }
+
     fun prev() {
         val p = player()
         if (active && p.currentPosition > 4000) { p.seekTo(0); return }
@@ -458,8 +475,8 @@ object Music {
     }
 
     private fun ensureListener(p: ExoPlayer) {
-        if (listenerAdded) return
-        listenerAdded = true
+        if (listened === p) return
+        listened = p
         p.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 if (active && state == Player.STATE_ENDED) next()
@@ -474,10 +491,10 @@ object Music {
                     scope.launch {
                         val src = source(i, retry = true)
                         if (index != i || !active) return@launch
-                        if (src == null) { status = "Error con \"${t.title}\" ($why), paso a la siguiente"; next() }
+                        if (src == null) { status = "Error con \"${t.title}\" ($why), paso a la siguiente"; skipFailed() }
                         else { status = null; startSource(player(), src, i) }
                     }
-                } else { status = "Error con \"${t?.title}\" ($why), paso a la siguiente"; next() }
+                } else { status = "Error con \"${t?.title}\" ($why), paso a la siguiente"; skipFailed() }
             }
         })
     }
@@ -489,6 +506,7 @@ object Music {
             while (active) {
                 val p = player()
                 val dur = p.duration; val pos = p.currentPosition
+                if (pos > 15_000) { played(); current?.id?.let { retried.remove(it) } }   // suena bien: si vuelve a fallar otro día, se reintenta
                 if (repeat != 2 && dur > 0 && p.isPlaying && !fadingOut && dur - pos in 1..FADE_MS) {
                     fadingOut = true; fade(p, 0f, dur - pos)
                 }

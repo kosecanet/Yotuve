@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- La copia de seguridad de Android no incluye el código de la pantalla vinculada (Android 11 y anteriores) -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="pantalla.xml" />
+</full-backup-content>

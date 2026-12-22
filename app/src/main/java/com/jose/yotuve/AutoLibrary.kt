@@ -33,10 +33,10 @@ object AutoLibrary {
 
     /** Resultados de búsqueda recientes: así se pueden reproducir al elegirlos (id de vídeo → canción). */
     private val found = LinkedHashMap<String, Track>()
-    private val searches = HashMap<String, List<Track>>()
+    private val searches = Lru<String, List<Track>>(30)
 
     /** Al conectar el coche con la app cerrada, la lista de música aún no se ha cargado. */
-    private fun ensureLoaded() { if (Music.queue.isEmpty()) Music.load() }
+    private fun ensureLoaded() = Music.load()
 
     private fun meta(title: String, artist: String?, art: String?, playable: Boolean, type: Int) =
         MediaMetadata.Builder().setTitle(title).setArtist(artist)

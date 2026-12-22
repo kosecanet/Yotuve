@@ -104,7 +104,7 @@ class MainVM : ViewModel() {
     var channel by mutableStateOf<ChannelInfo?>(null)
     var channelError by mutableStateOf<String?>(null)
     var channelAvatar by mutableStateOf<String?>(null)
-    private val channelCache = HashMap<String, ChannelInfo>()
+    private val channelCache = Lru<String, ChannelInfo>(20)
     // Para volver al vídeo en el mismo punto tras ver un canal
     var resumeId: String? = null
     var resumePos = 0L
@@ -448,12 +448,17 @@ class MainVM : ViewModel() {
     private var retriedId: String? = null
 
     // ---------- Reproducción (en el VM: funciona aunque la pantalla esté apagada o estés en un canal)
-    private var listenerAttached = false
+    private companion object { var owner: MainVM? = null }   // la última pantalla abierta: recibe los avisos
+    private var listened: ExoPlayer? = null   // el servicio puede cerrar el reproductor y crear otro
 
     private fun attachListener(p: androidx.media3.exoplayer.ExoPlayer) {
-        if (listenerAttached) return
-        listenerAttached = true
-        p.addListener(object : androidx.media3.common.Player.Listener {
+        if (listened === p) return
+        listened?.removeListener(playerListener)
+        listened = p
+        p.addListener(playerListener)
+    }
+
+    private val playerListener = object : androidx.media3.common.Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 if (shortsOpen || Music.active) return
                 if (state == androidx.media3.common.Player.STATE_READY && Diag.t0 > 0) {
@@ -464,9 +469,17 @@ class MainVM : ViewModel() {
                 else if (ended && state != androidx.media3.common.Player.STATE_IDLE) { ended = false; cancelCountdown() }
             }
             override fun onPlayerError(e: androidx.media3.common.PlaybackException) {
-                if (!shortsOpen && !Music.active) recoverPlayback(p.currentPosition)
+                if (!shortsOpen && !Music.active) recoverPlayback(PlayerHolder.current()?.currentPosition ?: 0L)
             }
-        })
+        }
+
+    /** Al cerrar la app del todo: nada debe seguir llamando a esta pantalla. */
+    override fun onCleared() {
+        listened?.removeListener(playerListener); listened = null
+        if (owner !== this) return   // ya se ha abierto otra: los avisos son suyos
+        owner = null
+        Music.onStart = null; Remote.onRemotePlay = null
+        Screen.onEnded = null; Screen.onError = null; Screen.onWebReady = null; Screen.onUnlinked = null
     }
 
     /** Carga un vídeo en el reproductor, en [start] o donde lo dejaste. */
@@ -605,11 +618,10 @@ class MainVM : ViewModel() {
 
     // Al final de la clase: así todas las propiedades ya están creadas antes de usarlas
     init {
+        owner = this
         Music.load(); Music.onStart = { if (current != null) closeVideo() }
-        Screen.onEnded = { id -> viewModelScope.launch { if (Music.active) Music.next() else if (current?.id == id) onEnded() } }
-        Screen.onError = { id -> viewModelScope.launch {
-            if (Music.active) { Music.status = "La pantalla no pudo reproducir esa canción, paso a la siguiente"; Music.next() }
-            else if (current?.id == id) screenFail() } }
+        Screen.onEnded = { id -> viewModelScope.launch { if (current?.id == id) onEnded() } }
+        Screen.onError = { id -> viewModelScope.launch { if (current?.id == id) screenFail() } }
         Remote.onRemotePlay = { viewModelScope.launch { if (current != null) closeVideo() } }
         Screen.onWebReady = { viewModelScope.launch { resendToScreen() } }
         Screen.onUnlinked = { viewModelScope.launch {

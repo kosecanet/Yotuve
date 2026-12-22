@@ -100,11 +100,11 @@ object Repo {
         req.addOption("--add-header", "Accept-Language:$lang-${java.util.Locale.getDefault().country.ifBlank { "ES" }},$lang;q=0.9")
         val pid = id ?: java.util.UUID.randomUUID().toString()
         val timedOut = java.util.concurrent.atomic.AtomicBoolean(false)
+        App.gate.acquire()   // antes de contar el tiempo límite: esperar a una actualización no es culpa de YouTube
         val watchdog = if (timeoutMs > 0) kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
             delay(timeoutMs); timedOut.set(true)
             runCatching { YoutubeDL.getInstance().destroyProcessById(pid) }
         } else null
-        App.gate.acquire()
         val r = try {
             Result.success(YoutubeDL.getInstance().execute(req, pid, cb))
         } catch (e: Exception) {
@@ -430,7 +430,8 @@ object Repo {
     }
 
     /** Vídeos de una lista de YouTube (hasta 300). */
-    suspend fun playlist(url: String): List<Video> = fetchYtDlp(listOf(url), 300).flatten().distinctBy { it.id }
+    suspend fun playlist(url: String): List<Video> =
+        Safe.playlistUrl(url)?.let { fetchYtDlp(listOf(it), 300).flatten().distinctBy { v -> v.id } } ?: emptyList()
 
     /** Intercala las listas (1º de cada una, 2º de cada una…) como el inicio de YouTube. */
     private fun interleave(lists: List<List<Video>>): List<Video> {
@@ -440,13 +441,13 @@ object Repo {
         return out.values.toList()
     }
 
-    private val infoCache = HashMap<String, Pair<Long, Pair<Streams, Details>>>()
+    private val infoCache = Lru<String, Pair<Long, Pair<Streams, Details>>>(60)
 
     /**
      * Una sola ejecución de yt-dlp da los enlaces para reproducir y la descripción/canal.
      * Se guarda en memoria 3 h (los enlaces de YouTube caducan a las ~6 h): reabrir un vídeo es instantáneo.
      */
-    private val streamsCache = HashMap<String, Pair<Long, Streams>>()
+    private val streamsCache = Lru<String, Pair<Long, Streams>>(150)
     /** Vídeos cuyo enlace directo falló dos veces seguidas al reproducirse: solo para esos se usa yt-dlp. */
     private val noDirect = HashSet<String>()
     fun skipDirectFor(id: String) { synchronized(noDirect) { noDirect += id } }

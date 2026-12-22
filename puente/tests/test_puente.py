@@ -38,6 +38,12 @@ class PuenteTest(unittest.TestCase):
         c.request("GET", "/%s/%s" % (tema, modo), headers=h)
         return c, c.getresponse()
 
+    def test_limite_por_red_ipv6(self):
+        self.assertEqual(puente.grupo_ip("2001:db8:1:2::1"), puente.grupo_ip("2001:db8:1:2:ffff::9"))
+        self.assertNotEqual(puente.grupo_ip("2001:db8:1:2::1"), puente.grupo_ip("2001:db8:1:3::1"))
+        self.assertEqual(puente.grupo_ip("::ffff:10.0.0.1"), "10.0.0.1")
+        self.assertEqual(puente.grupo_ip("basura"), "?")
+
     def test_inicio(self):
         c = self.conn(); c.request("GET", "/"); r = c.getresponse()
         self.assertEqual(r.status, 200); self.assertIn(b"Puente de yotuve", r.read())

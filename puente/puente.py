@@ -9,6 +9,7 @@ Los temas son aleatorios y secretos (van en el QR). No guarda nada en disco, no 
 conserva mensajes: si nadie está escuchando, el mensaje se pierde. La IP solo se usa, en memoria, para limitar.
 Solo usa la biblioteca estándar de Python 3.8 o posterior.
 """
+import ipaddress
 import json
 import os
 import queue
@@ -38,6 +39,19 @@ class Config:
 
 
 TEMA = re.compile(r"^[a-z0-9]{8,40}$")
+
+
+def grupo_ip(ip):
+    """En IPv6 cada casa tiene miles de millones de direcciones: se limita por red /64, no por dirección suelta."""
+    try:
+        d = ipaddress.ip_address(ip)
+    except ValueError:
+        return "?"
+    if d.version == 4:
+        return str(d)
+    if d.ipv4_mapped:
+        return str(d.ipv4_mapped)
+    return str(ipaddress.ip_network((d, 64), strict=False))
 
 
 class Buzon:
@@ -123,8 +137,8 @@ def crear_servidor(cfg=None):
             if cfg.proxy:
                 x = self.headers.get("X-Forwarded-For", "")
                 if x:
-                    return x.split(",")[-1].strip()
-            return self.client_address[0]
+                    return grupo_ip(x.split(",")[-1].strip())
+            return grupo_ip(self.client_address[0])
 
         def origen_ok(self):
             o = self.headers.get("Origin")
@@ -145,6 +159,7 @@ def crear_servidor(cfg=None):
             self.send_header("Content-Type", tipo)
             self.send_header("Content-Length", str(len(cuerpo)))
             self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
             self.wfile.write(cuerpo)
 

@@ -7,6 +7,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -19,14 +21,16 @@ import org.json.JSONObject
  */
 object Remote {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    /** Una vídeo pedido desde la web empieza: el móvil cierra el suyo si lo había. */
+    /** Peticiones a la vez como mucho: una web con fallos (o alguien con el código) no puede ahogar el móvil. */
+    private val slots = Semaphore(8)
+    /** Un vídeo pedido desde la web empieza: el móvil cierra el suyo si lo había. */
     var onRemotePlay: (() -> Unit)? = null
 
     fun handle(d: JSONObject) {
         val i = d.optInt("i"); val m = d.optString("m"); val a = d.optJSONObject("a") ?: JSONObject()
         scope.launch {
             val res = JSONObject().put("t", "res").put("i", i)
-            try { res.put("ok", true).put("d", run(m, a)) }
+            try { res.put("ok", true).put("d", slots.withPermit { run(m, a) }) }
             catch (e: CancellationException) { throw e }
             catch (e: Throwable) { res.put("ok", false).put("e", (e.message ?: e.javaClass.simpleName).lineSequence().first().take(140)) }
             Screen.reply(res)
@@ -40,10 +44,12 @@ object Remote {
         Positions.progress(v.id)?.let { put("p", Math.round(it * 100) / 100.0) }
     }
     private fun cards(l: List<Video>) = JSONArray().also { a -> l.forEach { a.put(card(it)) } }
-    private fun video(a: JSONObject) = Video(a.getString("id"), a.optString("t"), a.optString("c"),
+    private fun id(a: JSONObject): String = a.getString("id").also { require(Safe.videoId(it)) { "vídeo no válido" } }
+    private fun text(a: JSONObject, k: String) = a.optString(k).take(300)
+    private fun video(a: JSONObject) = Video(id(a), text(a, "t"), text(a, "c"),
         a.optLong("d", -1).takeIf { it >= 0 }, a.optLong("v", -1).takeIf { it >= 0 },
         "https://i.ytimg.com/vi/${a.getString("id")}/hqdefault.jpg")
-    private fun track(a: JSONObject) = Track(a.getString("id"), a.optString("t"), a.optString("c"), a.optLong("d", -1).takeIf { it >= 0 })
+    private fun track(a: JSONObject) = Track(id(a), text(a, "t"), text(a, "c"), a.optLong("d", -1).takeIf { it >= 0 })
 
     private fun musicState(): JSONObject {
         val q = JSONArray()
@@ -71,11 +77,11 @@ object Remote {
             JSONObject().put("items", cards(items)).put("cont", cards(hist.filter { Positions.get(it.id) > 0 }.take(12)))
         }
         "search" -> {
-            val q = a.getString("q"); val start = a.optInt("start", 1)
+            val q = a.getString("q").take(200); val start = a.optInt("start", 1).coerceIn(1, 1000)
             if (start == 1 && a.optBoolean("user", true)) Searches.add(q)
             JSONObject().put("items", cards(Repo.search(q, 20, start)))
         }
-        "suggest" -> JSONObject().put("items", JSONArray(Repo.suggestions(a.getString("q")).take(8)))
+        "suggest" -> JSONObject().put("items", JSONArray(Repo.suggestions(a.getString("q").take(200)).take(8)))
         "history" -> JSONObject().put("items", cards(History.list()))
 
         // ----- Ficha de un vídeo: descripción, comentarios y relacionados
@@ -98,7 +104,7 @@ object Remote {
             o
         }
         "channel" -> {
-            val c = Repo.channel(a.getString("url"), a.optInt("start", 1))
+            val c = Repo.channel(a.getString("url"), a.optInt("start", 1).coerceIn(1, 5000))
             JSONObject().put("name", c.name).put("url", c.url).put("av", c.avatar ?: "").put("ban", c.banner ?: "")
                 .put("fol", c.followers ?: 0).put("desc", c.description.take(500)).put("items", cards(c.videos))
         }
@@ -116,7 +122,7 @@ object Remote {
 
         // ----- Música
         "music" -> musicState()
-        "music.search" -> JSONObject().put("items", cards(Innertube.musicSearch(a.getString("q")).map { it.video }.take(25)))
+        "music.search" -> JSONObject().put("items", cards(Innertube.musicSearch(a.getString("q").take(200)).map { it.video }.take(25)))
         "music.add" -> { main { Music.add(track(a)) }; musicState() }
         "music.playNow" -> {   // al final de la lista, y suena esa
             main { val t = track(a); val i = Music.queue.indexOfFirst { it.id == t.id }
@@ -132,7 +138,7 @@ object Remote {
         "music.like" -> { main { Music.like() }; musicState() }
         "music.dislike" -> { main { Music.dislike() }; delay(300); musicState() }
         "music.remove" -> { main { Music.remove(a.getInt("i")) }; musicState() }
-        "music.vibe" -> { main { Music.updateVibe(a.optString("v")) }; musicState() }
+        "music.vibe" -> { main { Music.updateVibe(a.optString("v").take(200)) }; musicState() }
         "music.clear" -> { main { Music.clear() }; musicState() }
         else -> throw IllegalArgumentException("método desconocido: $m")
     }

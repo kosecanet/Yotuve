@@ -2,11 +2,23 @@
 
 La sección de arriba es la de la próxima versión: se usa como notas al publicar.
 
-## 20/12/2026 · Inicio: menos virales, más relevantes
+## 22/12/2026 · Auditoría de seguridad y repaso del código
 
-- El orden de las propuestas del inicio daba demasiado peso a las visitas, así que vídeos virales (chistes, etc.)
-  adelantaban a los relacionados de verdad con lo que ves. Ahora manda el orden de relevancia de YouTube; las visitas
-  y la fecha solo desempatan, y suben los vídeos nuevos de canales que ya ves.
+Seguridad
+- Lo que pide la pantalla web se comprueba antes de usarlo: solo identificadores y direcciones de YouTube llegan a yt-dlp.
+- La web y la app solo hablan con el puente configurado: ni un enlace ni un QR pueden desviarlas a otro servidor.
+- Las actualizaciones se comprueban con la huella SHA-256 que publica GitHub antes de instalarlas.
+- La web solo carga código propio (CSP) y el código de vinculación ya no entra en la copia de seguridad del móvil.
+- Puente: límite por red en IPv6 y servicio más aislado. Compilación con versiones fijadas.
+
+Arreglos
+- yt-dlp podía quedarse bloqueado si coincidían dos actualizaciones o se cerraba un vídeo a mitad de una.
+- La música podía dejar de pasar a la siguiente si Android cerraba y reabría el reproductor.
+- Desde el coche o la web, añadir una canción con la app cerrada podía borrar la lista guardada.
+- Desvincular desde la web desvincula también el móvil, y al vincular otra pantalla ya no se corta la nueva.
+- Sin conexión, la música para tras 4 fallos seguidos en vez de saltar canciones sin fin.
+- La web se reconecta sola si el puente falla, y deja apagarse la pantalla cuando no suena nada.
+- Menos memoria y batería: cachés con límite y sin trabajo repetido en segundo plano.
 
 ## 22/12/2026 · Toda la app en la pantalla web
 
@@ -61,6 +73,12 @@ La sección de arriba es la de la próxima versión: se usa como notas al public
   (el activo se ve relleno). «No me gusta» salta a la siguiente, como en la app. Se refrescan solos al cambiar de
   canción o al valorar desde el móvil.
 - El tamaño de esa pantalla y si se puede tocar con el coche en marcha lo decide Android Auto y el coche, no la app.
+
+## 20/12/2026 · Inicio: menos virales, más relevantes
+
+- El orden de las propuestas del inicio daba demasiado peso a las visitas, así que vídeos virales (chistes, etc.)
+  adelantaban a los relacionados de verdad con lo que ves. Ahora manda el orden de relevancia de YouTube; las visitas
+  y la fecha solo desempatan, y suben los vídeos nuevos de canales que ya ves.
 
 ## 20/12/2026 · Android Auto (audio)
 
