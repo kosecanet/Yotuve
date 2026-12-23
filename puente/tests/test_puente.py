@@ -10,6 +10,8 @@ class PuenteTest(unittest.TestCase):
         os.environ["YOTUVE_PUENTE_ORIGENES"] = "https://kosecanet.github.io"
         os.environ["YOTUVE_PUENTE_POR_MINUTO"] = "50"
         os.environ["YOTUVE_PUENTE_MAX_BYTES"] = "4096"
+        os.environ["YOTUVE_PUENTE_ESPERA"] = "2"
+        os.environ["YOTUVE_PUENTE_ENVIO_MB"] = "50"
         cls.srv = puente.crear_servidor()
         cls.port = cls.srv.server_address[1]
         threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
@@ -43,6 +45,53 @@ class PuenteTest(unittest.TestCase):
         self.assertNotEqual(puente.grupo_ip("2001:db8:1:2::1"), puente.grupo_ip("2001:db8:1:3::1"))
         self.assertEqual(puente.grupo_ip("::ffff:10.0.0.1"), "10.0.0.1")
         self.assertEqual(puente.grupo_ip("basura"), "?")
+
+    # ---- envío de ficheros
+    def subir(self, clave, datos, nombre="cancion.m4a", tam=None):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        try:
+            c.request("POST", "/f/" + clave, body=datos, headers={"X-Nombre": nombre, "Content-Length": str(tam or len(datos))})
+            r = c.getresponse(); r.read(); return r.status
+        except OSError:
+            return -1
+        finally:
+            c.close()
+
+    def bajar(self, clave):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        c.request("GET", "/f/" + clave); r = c.getresponse()
+        return c, r
+
+    def test_fichero_pasa_entero_y_una_sola_vez(self):
+        k = "a" * 32; datos = os.urandom(3_000_001); st = []
+        h = threading.Thread(target=lambda: st.append(self.subir(k, datos, "Canci%C3%B3n%20%2F%20de%20%22X%22.m4a"))); h.start()
+        c, r = self.bajar(k)
+        self.assertEqual(r.status, 200); self.assertEqual(r.getheader("Content-Length"), str(len(datos)))
+        d = r.getheader("Content-Disposition")
+        self.assertTrue(d.startswith("attachment;")); self.assertIn("filename*=UTF-8''Canci%C3%B3n", d); self.assertNotIn("/", d)
+        self.assertEqual(r.getheader("X-Content-Type-Options"), "nosniff")
+        c2, r2 = self.bajar(k); self.assertEqual(r2.status, 404); c2.close()   # la clave ya está usada
+        self.assertEqual(r.read(), datos); c.close(); h.join(10)
+        self.assertEqual(st, [200]); self.assertEqual(self.srv.envios.abiertos, {})
+
+    def test_si_nadie_lo_recoge_se_avisa(self):
+        self.assertEqual(self.subir("b" * 32, b"x" * 1000), 408); self.assertEqual(self.srv.envios.abiertos, {})
+
+    def test_el_navegador_se_va_a_medias(self):
+        k = "c" * 32; st = []
+        h = threading.Thread(target=lambda: st.append(self.subir(k, b"x" * 40_000_000))); h.start()
+        c, r = self.bajar(k); r.read(100_000); r.close(); c.close(); h.join(25)
+        self.assertEqual(len(st), 1); self.assertNotEqual(st[0], 200); self.assertEqual(self.srv.envios.abiertos, {})
+
+    def test_limites_de_envio(self):
+        self.assertEqual(self.subir("corta", b"x"), 404)
+        self.assertEqual(self.subir("d" * 32, b"x", tam=60 * 1024 * 1024), 413)
+        hs = [threading.Thread(target=self.subir, args=(x * 32, b"x")) for x in "ef"]
+        for h in hs: h.start()
+        time.sleep(0.4); self.assertEqual(self.subir("g" * 32, b"x"), 429)   # dos por dirección
+        for h in hs: h.join(5)
+        c = self.conn(); c.request("GET", "/f", headers={"Origin": "https://kosecanet.github.io"}); r = c.getresponse()
+        self.assertEqual((r.status, r.getheader("Access-Control-Allow-Origin")), (200, "https://kosecanet.github.io")); c.close()
 
     def test_inicio(self):
         c = self.conn(); c.request("GET", "/"); r = c.getresponse()

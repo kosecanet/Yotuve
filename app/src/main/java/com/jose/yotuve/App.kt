@@ -27,7 +27,7 @@ class App : Application() {
         scope.launch { kotlinx.coroutines.delay(3000); Updater.check(this@App) }   // ¿hay versión nueva de yotuve?
         // Deja abierta la conexión con YouTube (DNS + cifrado): el primer vídeo arranca antes
         Music.load()     // la lista ya está cargada aunque quien la pida sea el coche o la pantalla web
-        Screen.init()
+        Downloads.load(); Screen.init()
         scope.launch(kotlinx.coroutines.Dispatchers.IO) { Http.warmUp(); runCatching { Innertube.init() }; YtVisit.get() }
         scope.launch {
             try {
@@ -54,12 +54,13 @@ class App : Application() {
 
     private suspend fun prepareYtdlp() {
         // La extracción de prueba va aparte: no bloquea a quien necesite yt-dlp mientras tanto
-        if (exclusive { YtdlpDir.prepare() }) { gate.acquire(); try { YtdlpDir.warmYoutube() } finally { gate.release() } }
+        if (exclusive { !Downloads.fetching && YtdlpDir.prepare() }) { gate.acquire(); try { YtdlpDir.warmYoutube() } finally { gate.release() } }
     }
 
     /** Actualiza yt-dlp esperando a que no haya ninguna ejecución en marcha. */
     suspend fun updateNow() {
-        exclusive { autoUpdate() }; prepareYtdlp()   // tras actualizar, la librería deja un .zip: se vuelve a descomprimir
+        if (Downloads.fetching) return   // no se cambia yt-dlp mientras está bajando un fichero
+        exclusive { if (!Downloads.fetching) autoUpdate() }; prepareYtdlp()   // tras actualizar, la librería deja un .zip: se vuelve a descomprimir
         getSharedPreferences("ajustes", MODE_PRIVATE).edit().putLong("ytdlp_check", System.currentTimeMillis()).apply()
         if (status != null) { kotlinx.coroutines.delay(4000); setStatus(null) }
     }

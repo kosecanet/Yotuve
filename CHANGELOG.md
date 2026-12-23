@@ -2,6 +2,23 @@
 
 La sección de arriba es la de la próxima versión: se usa como notas al publicar.
 
+## 23/12/2026 · Descargas eligiendo calidad, y Android Auto para tocar
+
+**Descargas, en la app y en la web**
+- Vídeos (1080p, 720p, 480p, 360p) y solo sonido: M4A original, Opus, MP3 a 320 o a 192, y una ligera. Con el tamaño de
+  cada una antes de empezar. Las canciones llevan título, artista y carátula.
+- En Música: botón de descargar en cada canción y «Descargar la lista» en el menú ⋮. Siguen con el móvil bloqueado, con
+  el avance en la notificación. Se guardan en Música/yotuve; los vídeos, en Descargas/yotuve.
+- Lo descargado suena desde el propio móvil en el modo música: sin conexión y sin gastar datos.
+- Las descargas de más de un minuto se cortaban. Corregido.
+- En la web se elige si guardar en el móvil o en el ordenador. Para el ordenador hay que instalar el
+  `yotuve-puente` de esta versión en el Debian: el fichero pasa por él sin guardarse.
+
+**Android Auto**
+- Cuatro pestañas: Tu lista, Para ti, Me gusta y Ambientes, con carátulas (antes no salían en el coche).
+- La cola se ve entera y se puede tocar cualquier canción. Botones de aleatorio, repetir, me gusta y no me gusta.
+- Al conectar el coche, la lista aparece ya lista para darle a reproducir donde se quedó.
+
 ## 23/12/2026 · Vídeos infantiles sin pasar por yt-dlp, y yt-dlp más ágil en Android recientes
 
 - YouTube no da los vídeos «para niños» a los clientes normales y acababan en yt-dlp (más de 20 s). Ahora se piden

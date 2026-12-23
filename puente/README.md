@@ -44,6 +44,18 @@ La línea `acme-challenge` es imprescindible: sin ella Let's Encrypt no puede va
 | `YOTUVE_PUENTE_ESCUCHAS` | 600 | Conexiones de escucha a la vez |
 | `YOTUVE_PUENTE_ESCUCHAS_IP` | 20 | Conexiones de escucha por dirección |
 | `YOTUVE_PUENTE_MAX_BYTES` | 8192 | Tamaño máximo de un mensaje |
+| `YOTUVE_PUENTE_ENVIOS` | 6 | Ficheros pasando a la vez (0 = no admitir envíos) |
+| `YOTUVE_PUENTE_ENVIOS_IP` | 2 | Ficheros a la vez por dirección |
+| `YOTUVE_PUENTE_ENVIO_MB` | 4096 | Tamaño máximo de un fichero |
+| `YOTUVE_PUENTE_ESPERA` | 90 | Segundos que un envío espera a que lo recojan |
+
+## Descargar en el ordenador
+Cuando se pide desde la web guardar un vídeo o una canción en el ordenador, el móvil prepara el fichero y lo sube a
+`POST /f/<clave>` mientras el navegador lo baja de `GET /f/<clave>`. Pasa de uno a otro por la memoria, en trozos (como
+mucho 1 MB a la vez): **no se guarda en el servidor**. La clave es aleatoria, la conocen solo el móvil y esa pantalla, y
+vale una vez. `GET /f` dice si el puente lo admite.
+
+Con Apache no hace falta cambiar nada; con nginx, añade `client_max_body_size 0; proxy_request_buffering off;`.
 
 ## Protocolo
 Compatible con el formato de ntfy.sh: `POST /<tema>` publica el cuerpo; `GET /<tema>/sse` (navegador) y

@@ -1,10 +1,5 @@
 package com.jose.yotuve
 
-import android.content.ContentValues
-import android.content.Context
-import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.Dispatchers
@@ -45,9 +40,10 @@ fun fmtAgo(ts: Long?): String? {
     }
 }
 
-/** Streams separados de vídeo y audio (YouTube ya no da >360p progresivo). */
 /** Un formato de vídeo disponible (solo imagen) con su altura en píxeles. */
 data class VFormat(val height: Int, val url: String)
+/** Una pista de sonido: [ext] "m4a" (AAC) o "webm" (Opus). */
+data class AFormat(val ext: String, val kbps: Int, val url: String)
 
 /**
  * Streams separados de vídeo y audio (YouTube ya no da >360p progresivo).
@@ -55,7 +51,8 @@ data class VFormat(val height: Int, val url: String)
  */
 data class Streams(val video: String, val audio: String?, val title: String, val videos: List<VFormat> = emptyList(),
                    val ua: String? = null /* User-Agent con el que se pidieron (enlaces directos) */,
-                   val dash: String? = null /* manifiesto con TODAS las calidades: el reproductor elige y sube solo */) {
+                   val dash: String? = null /* manifiesto con TODAS las calidades: el reproductor elige y sube solo */,
+                   val audios: List<AFormat> = emptyList() /* para descargar eligiendo calidad */) {
     /** El formato más pequeño que cubra [target] píxeles de alto (o el mayor si ninguno llega). */
     fun videoFor(target: Int): String {
         if (videos.isEmpty() || audio == null) return video
@@ -544,9 +541,18 @@ object Repo {
             .groupBy { it.optInt("height") }
             .map { (h, l) -> VFormat(h, l.maxBy { it.optDouble("tbr", 0.0) }.getString("url")) }
             .sortedBy { it.height }
+        // Pistas de sonido en el idioma original y sin el volumen comprimido
+        val sound = (0 until (all?.length() ?: 0)).map { all!!.getJSONObject(it) }
+            .filter { it.optString("vcodec") == "none" && it.optString("protocol").startsWith("http") && it.has("url") && "drc" !in it.optString("format_id") }
+        val lang = sound.maxOfOrNull { it.optInt("language_preference", -1) }
+        val audios = sound.filter { it.optInt("language_preference", -1) == lang }.mapNotNull {
+            val c = it.optString("acodec")
+            val ext = if (c.startsWith("mp4a")) "m4a" else if (c.startsWith("opus")) "webm" else return@mapNotNull null
+            AFormat(ext, it.optDouble("abr", 0.0).toInt(), it.getString("url"))
+        }
         val st = if (rf != null && rf.length() > 0)
-            Streams(rf.getJSONObject(0).getString("url"), rf.optJSONObject(1)?.optString("url"), v.title, videos)
-        else Streams(j.getString("url"), null, v.title)
+            Streams(rf.getJSONObject(0).getString("url"), rf.optJSONObject(1)?.optString("url"), v.title, videos, audios = audios)
+        else Streams(j.getString("url"), null, v.title, audios = audios)
         return st to detailsFrom(j, v, emptyList())
     }
 
@@ -606,60 +612,26 @@ object Repo {
         exec(req).out.lines().first { it.startsWith("http") }
     }
 
+    /** Para descargar: enlaces directos pedidos de nuevo, sin usar los guardados. null si YouTube no los da. */
+    suspend fun directAgain(v: Video): Streams? = withContext(Dispatchers.IO) { Innertube.streams(v, 1080).st }
+
+    /** Para descargar, si los directos no valen: extracción completa con yt-dlp (con sus reintentos). */
+    suspend fun fullStreams(v: Video): Streams = withContext(Dispatchers.IO) { waitReady(); extract(v, 1080, fast = false).first }
+
     /**
-     * Descarga con yt-dlp + ffmpeg (mezcla vídeo+audio en mp4).
-     * Devuelve el fichero local (carpeta privada de la app, compartible con FileProvider)
-     * y además lo copia a Descargas/MiTube para que se vea en la galería/archivos.
+     * yt-dlp bajando un fichero. Puede durar muchos minutos, así que no lleva tiempo límite ni retiene el permiso
+     * de [App.gate]: si lo hiciera, una actualización de yt-dlp dejaría esperando a los vídeos. A cambio, mientras
+     * [Downloads.fetching] está activo no se actualiza.
      */
-    suspend fun download(ctx: Context, v: Video, onProgress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
+    suspend fun fetchFile(req: YoutubeDLRequest, pid: String, onLine: (String) -> Unit) = withContext(Dispatchers.IO) {
         waitReady()
-        val dir = File(ctx.getExternalFilesDir(Environment.DIRECTORY_MOVIES), "").apply { mkdirs() }
-        existing(ctx, v)?.let { return@withContext it }
-        val req = YoutubeDLRequest(v.url).apply {
-            addOption("-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/bv*[height<=1080]+ba/b")
-            addOption("--merge-output-format", "mp4")
-            addOption("--no-playlist")
-            addOption("--restrict-filenames")
-            addOption("-o", "${dir.absolutePath}/%(title).80s [${v.id}].%(ext)s")
-        }
-        exec(req, v.id, cb = { p: Float, _: Long, _: String -> onProgress(p / 100f) })
-        val f = existing(ctx, v) ?: error("No se encontró el fichero descargado")
-        publishToDownloads(ctx, f)
-        f
-    }
-
-    /** Mata el proceso de yt-dlp de esa descarga y borra los ficheros a medias. */
-    fun cancelDownload(ctx: Context, id: String) {
-        runCatching { YoutubeDL.getInstance().destroyProcessById(id) }
-        ctx.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
-            ?.listFiles { f -> f.name.contains("[$id]") && f.extension != "mp4" }
-            ?.forEach { it.delete() }
-        // Por si ffmpeg ya había creado el mp4 incompleto
-        ctx.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
-            ?.listFiles { f -> f.name.contains("[$id]") }?.forEach { it.delete() }
-    }
-
-    fun existing(ctx: Context, v: Video): File? =
-        ctx.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
-            ?.listFiles { f -> f.name.endsWith("[${v.id}].mp4") }
-            ?.firstOrNull()
-
-    private fun publishToDownloads(ctx: Context, f: File) {
-        try {
-            if (Build.VERSION.SDK_INT >= 29) {
-                val cv = ContentValues().apply {
-                    put(MediaStore.Downloads.DISPLAY_NAME, f.name)
-                    put(MediaStore.Downloads.MIME_TYPE, "video/mp4")
-                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/yotuve")
-                }
-                val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv) ?: return
-                ctx.contentResolver.openOutputStream(uri)?.use { out -> f.inputStream().use { it.copyTo(out) } }
-            } else {
-                @Suppress("DEPRECATION")
-                val d = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "yotuve")
-                d.mkdirs(); f.copyTo(File(d, f.name), overwrite = true)
-            }
-        } catch (_: Exception) { }
+        req.addOption("--cache-dir", File(App.instance.cacheDir, "yt-dlp").absolutePath)
+        req.addOption("--no-warnings"); req.addOption("--socket-timeout", "20")
+        App.gate.acquire(); Downloads.fetching = true; App.gate.release()
+        val cb: (Float, Long, String) -> Unit = { _, _, line -> onLine(line) }
+        try { YoutubeDL.getInstance().execute(req, pid, cb) }
+        catch (e: Exception) { throw Exception(friendly(e.message ?: "descarga interrumpida"), e) }
+        finally { Downloads.fetching = false }
     }
 
     /** Extrae el id de un enlace compartido (youtu.be, watch?v=, shorts/). */

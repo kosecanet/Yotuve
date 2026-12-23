@@ -243,9 +243,16 @@ object Innertube {
         val mp4a = adaptive.filter { it.optString("mimeType").startsWith("audio/mp4") }
         val audio = mp4a.filter { it.optJSONObject("audioTrack")?.optBoolean("audioIsDefault") != false && !it.optBoolean("isDrc") }
             .ifEmpty { mp4a }.maxByOrNull { it.optLong("bitrate") }
+        val sound = adaptive.filter { it.optString("mimeType").startsWith("audio/") }
+        val audios = sound.filter { it.optJSONObject("audioTrack")?.optBoolean("audioIsDefault") != false && !it.optBoolean("isDrc") }
+            .ifEmpty { sound }.mapNotNull {
+                val m = it.optString("mimeType")
+                val ext = if ("mp4a" in m) "m4a" else if ("opus" in m) "webm" else return@mapNotNull null
+                AFormat(ext, (it.optLong("averageBitrate", it.optLong("bitrate")) / 1000).toInt(), it.getString("url"))
+            }
         if (videos.isNotEmpty() && audio != null)
             return@withContext Streams(videos.last().url, audio.getString("url"), v.title, videos, c.ua,
-                dash = runCatching { dashManifest(adaptive, maxHeight) }.getOrNull()) to ""
+                dash = runCatching { dashManifest(adaptive, maxHeight) }.getOrNull(), audios = audios) to ""
         // Solo calidad básica (vídeo+audio juntos, 360p): sirve para empezar ya; luego se sube de calidad
         val prog = list(sd.optJSONArray("formats")).maxByOrNull { it.optInt("height") } ?: return@withContext null to why
         Streams(prog.getString("url"), null, v.title, emptyList(), c.ua) to ""

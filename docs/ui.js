@@ -207,6 +207,7 @@
         h('div', { class: 'wch' },
           d.av ? h('img', { class: 'av', src: d.av, alt: '' }) : h('div', { class: 'av ph' }),
           h('div', { class: 'wcn' }, h('b', { text: d.ch || c.c }), h('span', { text: subs(d.fol) })),
+          h('button', { icon: 'download', 'aria-label': 'Descargar', title: 'Descargar el vídeo o su sonido', 'data-f': true, onclick: () => dlOpen(Object.assign({}, c, { t: c.t || (YV.cur && YV.cur.title) || 'Vídeo de YouTube' }), 'v') }, h('span', { class: 'wide', text: 'Descargar' })),
           d.curl ? h('a', { class: 'btn', href: '#/channel/' + esc(d.curl), text: 'Canal', 'data-f': true }) : null));
       if (d.desc) { const dd = h('div', { class: 'wd', text: d.desc, tabindex: '0', onclick: () => dd.classList.toggle('open') }); info.append(dd); }
       if (d.com && d.com.length) {
@@ -338,6 +339,76 @@
     L.err = null; asking = false; paintMusic(); paintLyr();
     YV.rpc('music', {}, 20000).then((s) => { if (t === token) setMusic(s); }).catch((e) => { if (t === token) left.replaceChildren(errBox(e.message, () => render())); });
   }
+  // ---------- Descargas: el móvil prepara el fichero y lo guarda él o lo envía a este ordenador
+  const HERE = { desktop: 'Este ordenador', tablet: 'Esta tablet', phone: 'Este dispositivo' }[YV.kind];   // en la tele no hay dónde guardar
+  let pipe = null;      // ¿admite el puente pasar ficheros? (los anteriores a esta función, no)
+  const canPipe = () => pipe || (pipe = fetch(YV.srv + '/f').then((r) => r.ok, () => { pipe = null; return false; }));
+  const mine = {};      // descargas pedidas para este ordenador: clave de la descarga -> clave del envío
+  let dlg = null;
+  function dlClose() { if (!dlg) return; const back = dlg.back; dlg.el.remove(); dlg = null; if (back && back.isConnected) back.focus({ preventScroll: true }); }
+  function dlOpen(c, kind) {   // kind: 'v' vídeo (o su sonido), 'a' canción, 'l' la lista entera
+    dlClose();
+    const body = h('div', { class: 'dlb' }, spinner('Mirando qué calidades hay…')), dest = h('div', { class: 'mtabs' }), note = h('div', { class: 'cm' });
+    const panel = h('div', { class: 'dlp', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Descargar' },
+      h('div', { class: 'mresh' }, h('b', { text: kind === 'l' ? 'Descargar la lista (' + c.t + ')' : c.t || 'Descargar' }), h('button', { icon: 'x', 'aria-label': 'Cerrar', 'data-f': true, onclick: dlClose })),
+      HERE && kind !== 'l' ? h('div', { class: 'dld' }, dest, note) : h('div', { class: 'dld cm', text: 'Se guarda en el móvil, en ' + (kind === 'v' ? 'Descargas/yotuve o Música/yotuve.' : 'Música/yotuve.') }), body);
+    const el = h('div', { class: 'dlg', onpointerdown: (e) => { if (e.target === el) dlClose(); } }, panel);
+    const me = dlg = { el: el, back: document.activeElement }; document.body.append(el);
+    let here = false;
+    if (HERE && kind !== 'l') {
+      const mk = (v, icon, t) => h('button', { icon: icon, 'data-f': true, onclick: () => pick(v) }, h('span', { text: t }));
+      const bs = [mk(true, 'ordenador', HERE), mk(false, 'movil', 'El móvil')]; dest.append(...bs);
+      const pick = (v, auto) => {
+        here = v; if (!auto) setPref('dldest', v ? '1' : '0'); note.textContent = '';
+        bs.forEach((b, i) => { b.classList.toggle('on', (i === 0) === v); b.setAttribute('aria-pressed', String((i === 0) === v)); });
+        if (v) canPipe().then((ok) => { if (ok || dlg !== me) return; pick(false, true); bs[0].disabled = true; note.textContent = 'Para guardar aquí hay que actualizar el puente de tu Debian (yotuve-puente). Mientras, se guarda en el móvil.'; });
+      };
+      pick(pref('dldest', '1') === '1', true);
+    }
+    const start = (q) => {
+      const ask = Object.assign({}, c, { q: q, k: kind === 'v' ? 'v' : 'a' });
+      if (kind === 'l') { YV.rpc('dl.all', { q: q }, 20000).then((d) => { toast(d.n ? 'El móvil las va descargando' : 'Ya las tienes todas en esa calidad'); dlPoll(true); }).catch((e) => toast(e.message)); dlClose(); return; }
+      if (here) ask.w = Array.from(crypto.getRandomValues(new Uint8Array(20)), (x) => x.toString(16).padStart(2, '0')).join('');
+      YV.rpc('dl.start', ask, 20000).then((d) => { if (ask.w) mine[d.k] = ask.w; dlPoll(true); }).catch((e) => toast(e.message));
+      dlClose();
+    };
+    const row = (o, last) => h('button', { class: 'dlo' + (o.q === last ? ' last' : ''), 'data-f': true, onclick: () => start(o.q) },
+      h('span', { class: 'si' }, h('span', { text: o.l }), o.n || o.h ? h('span', { class: 'cm', text: [o.n, o.h ? 'ya está en el móvil' : ''].filter(Boolean).join(' · ') }) : null), h('span', { class: 'cm', text: o.s }));
+    const load = () => YV.rpc('dl.options', Object.assign({}, c, { k: kind === 'v' ? 'v' : 'a', all: kind === 'l' }), 45000).then((d) => {
+      if (dlg !== me) return;
+      fill(body, d.v && d.v.length ? h('h3', { text: 'Vídeo' }) : null);
+      (d.v || []).forEach((o) => body.append(row(o, d.last)));
+      if (d.v) body.append(h('h3', { text: 'Solo sonido' }));
+      d.a.forEach((o) => body.append(row(o, d.last)));
+      if (d.m) body.append(h('div', { class: 'cm warn', text: 'El móvil está con datos móviles.' }));
+      const f = body.querySelector('.last') || body.querySelector('button'); if (f) f.focus({ preventScroll: true });
+    }).catch((e) => { if (dlg === me) body.replaceChildren(errBox(/desconocido/.test(e.message) ? 'Actualiza yotuve en el móvil para poder descargar.' : e.message, () => { body.replaceChildren(spinner()); load(); })); });
+    load();
+  }
+
+  // Avance, abajo a la derecha. Solo se pregunta al móvil mientras quede algo en marcha
+  let dlT = 0, dlSeen = {}, dlFails = 0; const dlBox = h('div', { id: 'dls', class: 'dls hidden', role: 'status' }); document.body.append(dlBox);
+  function dlPoll(now) { clearTimeout(dlT); dlT = setTimeout(() => YV.rpc('dl.state', {}, 12000).then(dlPaint).catch(() => { if (++dlFails < 8 && YV.linked()) dlPoll(); }), now === true ? 250 : 1500); }
+  function dlPaint(d) {
+    dlFails = 0;
+    d.l.forEach((x) => {
+      if (x.s === 'SEND' && mine[x.k]) {   // ya lo está subiendo: que el navegador lo vaya recibiendo
+        const f = h('iframe', { class: 'hidden', src: YV.srv + '/f/' + mine[x.k], title: 'Descarga' }); delete mine[x.k]; document.body.append(f); setTimeout(() => f.remove(), 36e5);
+      }
+      if (/WAIT|LINKS|DOWN|MAKE|SEND/.test(x.s)) dlSeen[x.k] = 0; else if (dlSeen[x.k] === 0) dlSeen[x.k] = Date.now();
+    });
+    const now = Date.now(), show = d.l.filter((x) => x.k in dlSeen && dlSeen[x.k] !== -1 && !(x.s === 'DONE' && dlSeen[x.k] && now - dlSeen[x.k] > 6000));
+    const act = show.filter((x) => dlSeen[x.k] === 0), rest = d.left - Math.min(act.length, 3);
+    fill(dlBox, ...act.slice(0, 3).concat(show.filter((x) => dlSeen[x.k] !== 0).slice(-3)).map((x) => h('div', { class: 'dlr' + (x.s === 'ERROR' ? ' bad' : '') },
+      h('div', { class: 'si' }, h('div', { class: 'ct', text: x.t }), h('div', { class: 'cm', text: x.n }),
+        /DOWN|SEND/.test(x.s) ? h('div', { class: 'dlbar' }, h('i', { style: 'width:' + x.p + '%' })) : /LINKS|MAKE/.test(x.s) ? h('div', { class: 'dlbar go' }, h('i')) : null),
+      x.s === 'DONE' ? h('span', { class: 'dlok', icon: 'hecho' }) : h('button', { icon: 'x', 'aria-label': x.s === 'ERROR' ? 'Quitar aviso' : 'Cancelar', title: x.s === 'ERROR' ? 'Quitar' : 'Cancelar', 'data-f': true,
+        onclick: () => { if (x.s === 'ERROR') { dlSeen[x.k] = -1; } YV.rpc('dl.cancel', { k: x.k }, 10000).then(() => dlPoll(true)).catch((e) => toast(e.message)); } }))),
+      rest > 0 && act.length ? h('div', { class: 'dlr' }, h('span', { class: 'cm si', text: 'y ' + rest + ' más en cola' }), h('button', { class: 'ghost', text: 'Cancelar todas', 'data-f': true, onclick: () => YV.rpc('dl.cancel', {}, 10000).then(() => dlPoll(true)).catch((e) => toast(e.message)) })) : null);
+    dlBox.classList.toggle('hidden', !dlBox.children.length);
+    if (d.left || show.some((x) => x.s === 'DONE')) dlPoll();
+  }
+
   // ---------- Volumen: el mismo mando en Música, en la barra y en el reproductor de vídeo
   function volCtl(box) {
     if (!YV.canVol) return box;
@@ -397,7 +468,7 @@
     if (asking) b.replaceChildren(h('span', { text: '¿Quitar ' + (n === 1 ? 'la canción' : 'las ' + many) + '? Se vacía también en el móvil.' }),
       h('button', { text: 'Cancelar', 'data-f': true, onclick: () => { asking = false; paintHead(true); } }),
       h('button', { class: 'danger', text: 'Vaciar', 'data-f': true, onclick: () => { asking = false; mAct('music.clear').then((s) => { if (s) toast('Lista vaciada'); }); } }));
-    else b.replaceChildren(h('span', { class: 'cm', text: many }), h('button', { class: 'ghost', icon: 'trash', 'data-f': true, onclick: () => { asking = true; paintHead(true); } }, h('span', { text: 'Vaciar lista' })));
+    else b.replaceChildren(h('span', { class: 'cm', text: many }), h('button', { class: 'ghost', icon: 'download', 'data-f': true, onclick: () => dlOpen({ t: many }, 'l') }, h('span', { text: 'Descargar lista' })), h('button', { class: 'ghost', icon: 'trash', 'data-f': true, onclick: () => { asking = true; paintHead(true); } }, h('span', { text: 'Vaciar lista' })));
     if (focus) b.querySelector('button').focus();
   }
   function showTab() {
@@ -429,7 +500,8 @@
     return h('div', { class: 'song' }, h('img', { src: thumb(c.id), alt: '', loading: 'lazy' }),
       h('div', { class: 'si' }, h('div', { class: 'ct', text: c.t }), h('div', { class: 'cm', text: [c.c, c.d ? YV.fmt(c.d) : ''].filter(Boolean).join(' · ') })),
       h('button', { icon: 'play', 'aria-label': 'Reproducir al final de la lista', 'data-f': true, onclick: () => mAct('music.playNow', c) }),
-      h('button', { icon: 'plus', 'aria-label': 'Añadir al final', 'data-f': true, onclick: () => mAct('music.add', c).then(() => toast('Añadida al final')) }));
+      h('button', { icon: 'plus', 'aria-label': 'Añadir al final', title: 'Añadir al final', 'data-f': true, onclick: () => mAct('music.add', c).then(() => toast('Añadida al final')) }),
+      h('button', { icon: 'download', 'aria-label': 'Descargar', title: 'Descargar', 'data-f': true, onclick: () => dlOpen(c, 'a') }));
   }
   function paintMusic() {
     const left = $('mleft'), mq = $('mq'); if (!left || !mq) return;
@@ -449,7 +521,8 @@
       h('div', { class: 'mctl' },
         h('button', { icon: 'up', class: r === 1 ? 'on' : '', 'aria-label': 'Me gusta', 'data-f': true, onclick: () => mAct('music.like') }),
         h('button', { icon: 'down', class: r === -1 ? 'on' : '', 'aria-label': 'No me gusta', 'data-f': true, onclick: () => mAct('music.dislike') }),
-        h('button', { id: 'mletra', icon: 'letra', class: lyrOn() ? 'on' : '', 'aria-label': 'Ver la letra', title: 'Letra', 'data-f': true, onclick: () => setTab(!lyrOn()) })),
+        h('button', { id: 'mletra', icon: 'letra', class: lyrOn() ? 'on' : '', 'aria-label': 'Ver la letra', title: 'Letra', 'data-f': true, onclick: () => setTab(!lyrOn()) }),
+        c ? h('button', { icon: 'download', 'aria-label': 'Descargar esta canción', title: 'Descargar', 'data-f': true, onclick: () => dlOpen(Object.assign({ i: M.i }, c), 'a') }) : null),
       volCtl(h('div', { class: 'vol' })),
       h('label', { class: 'vibe' }, 'Ambiente (para las canciones automáticas)',
         h('input', { type: 'text', value: M.vibe || '', placeholder: 'p. ej. años 80, alegre', 'data-f': true, onchange: (e) => mAct('music.vibe', { v: e.target.value }) })),
@@ -460,7 +533,8 @@
       h('img', { src: thumb(s.id), alt: '', loading: 'lazy' }),
       h('a', { class: 'si', href: '#/music', tabindex: '0', onclick: (e) => { e.preventDefault(); mAct('music.play', { i: i }); } },
         h('div', { class: 'ct', text: s.t }), h('div', { class: 'cm', text: (s.x ? 'automática · ' : '') + s.c })),
-      h('button', { icon: 'x', 'aria-label': 'Quitar', 'data-f': true, onclick: () => mAct('music.remove', { i: i }) }))));
+      h('button', { icon: 'download', 'aria-label': 'Descargar', title: 'Descargar', 'data-f': true, onclick: () => dlOpen(Object.assign({ i: i }, s), 'a') }),
+      h('button', { icon: 'x', 'aria-label': 'Quitar', title: 'Quitar de la lista', 'data-f': true, onclick: () => mAct('music.remove', { i: i }) }))));
     // Qué pasará al acabar la lista: con «repetir» puesto no se añaden canciones, y no se ve por qué
     if (M.q.length) mq.append(h('div', { class: 'mend' }, h('span', { class: 'cm', text: M.rp === 2 ? 'Se repite esta canción, así que no se añaden otras.' : M.rp ? 'Al acabar, la lista vuelve a empezar: con «repetir» no se añaden otras.' : 'Al acabar la lista se añaden solas canciones parecidas.' }),
       M.rp ? h('button', { text: 'Dejar de repetir', 'data-f': true, onclick: () => mAct('music.repeat', { v: 0 }) }) : null));
@@ -534,13 +608,14 @@
       h('button', { text: 'Reintentar', 'data-f': true, onclick: () => { YV.rpc('ping', {}, 12000).catch(() => {}); } }));
     b.classList.remove('hidden');
   };
-  YV.on.conn = (ok) => { if (ok && YV.linked()) YV.rpc('ping', {}, 12000).then((d) => { YV.phone = d.name; if (d.music) setMusic(d.music); }).catch(() => {}); };
+  YV.on.conn = (ok) => { if (ok && YV.linked()) YV.rpc('ping', {}, 12000).then((d) => { YV.phone = d.name; if (d.music) setMusic(d.music); dlPoll(); }).catch(() => {}); };
 
   // ---------- Teclado y mando a distancia
   function visible(e) { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; }
   function focusables() {
+    if (dlg) return Array.from(dlg.el.querySelectorAll('button')).filter((e) => !e.disabled && visible(e));
     const inRes = resOpen();   // con los resultados abiertos, el mando no se va a lo de detrás
-    return Array.from(document.querySelectorAll('#shell a[href], #shell button:not(.arr), #shell input, #shell [tabindex="0"], #player.mode-full button')).filter((e) => !e.disabled && visible(e) && (!inRes || e.closest('#mres,.msb')));
+    return Array.from(document.querySelectorAll('#shell a[href], #shell button:not(.arr), #shell input, #shell [tabindex="0"], #player.mode-full button, #dls button')).filter((e) => !e.disabled && visible(e) && (!inRes || e.closest('#mres,.msb')));
   }
   function focusFirst() { const f = focusables().find((e) => e.closest('#view')) || focusables()[0]; if (f) f.focus({ preventScroll: true }); }
   function spatial(dir) {
@@ -563,6 +638,8 @@
     if (!YV.linked() || document.body.classList.contains('in-app') === false) return;
     const t = e.target, typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA');
     const full = mode === 'full' && YV.cur && !player.classList.contains('hidden');
+    if (dlg && BACK(e)) { e.preventDefault(); dlClose(); return; }
+    if (dlg && !TV && e.key === 'Tab') { const f = focusables(), i = f.indexOf(t); e.preventDefault(); if (f.length) f[(i + (e.shiftKey ? f.length - 1 : 1)) % f.length].focus(); return; }
     if (resOpen() && !full && BACK(e) && !(e.key === 'Backspace' && (typing || !TV))) { e.preventDefault(); closeRes(true); return; }
     if (full) {
       YV.poke(); const k = e.key;

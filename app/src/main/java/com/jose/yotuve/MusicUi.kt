@@ -62,11 +62,14 @@ fun MusicScreen(onBack: () -> Unit) {
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Más") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text("Vaciar lista") }, onClick = { Music.clear(); menu = false })
+                    if (Music.queue.isNotEmpty()) DropdownMenuItem(text = { Text("Descargar la lista") }, leadingIcon = { Icon(Icons.Default.Download, null) },
+                        onClick = { menu = false; Downloads.ask = DlAsk(list = Music.queue) })
+                    DropdownMenuItem(text = { Text("Vaciar lista") }, leadingIcon = { Icon(Icons.Default.Delete, null) }, onClick = { Music.clear(); menu = false })
                 }
             }
         }
         Music.status?.let { Text(it, color = MSub, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp)) }
+        DownloadBar(Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
 
         // Parte fija arriba: canción actual, controles y ambiente
         NowPlaying()
@@ -159,6 +162,7 @@ private fun NowPlaying() {
             }
             if (t != null) {
                 val r = Music.ratingOf(t)
+                SongDownload(t, Color.White, 40)
                 IconButton(onClick = { Music.dislike() }, enabled = t.id != null, modifier = Modifier.size(40.dp)) {
                     Icon(if (r == -1) Icons.Default.ThumbDown else Icons.Default.ThumbDownOffAlt, "No me gusta",
                         tint = if (r == -1) MRed else Color.White, modifier = Modifier.size(20.dp))
@@ -279,8 +283,9 @@ private fun TrackRow(i: Int, t: Track, edit: Boolean, dragging: Boolean, dragOff
                 1 -> Icon(Icons.Default.ThumbUp, "Me gusta", tint = MRed, modifier = Modifier.size(16.dp))
                 -1 -> Icon(Icons.Default.ThumbDown, "No me gusta", tint = MSub, modifier = Modifier.size(16.dp))
             }
+            SongDownload(t)
             // Asa para arrastrar sin tener que mantener pulsado
-            Box(Modifier.size(44.dp).pointerInput(Unit) {
+            Box(Modifier.size(width = 36.dp, height = 44.dp).pointerInput(Unit) {
                 detectDragGestures(
                     onDragStart = { onDragStart() },
                     onDrag = { change, amount -> change.consume(); onDrag(amount.y) },

@@ -79,6 +79,10 @@ object PlayerCache {
         return ProgressiveMediaSource.Factory(factory(ctx, ua)).createMediaSource(item.setCustomCacheKey(k).build())
     }
 
+    /** Una canción ya descargada en el móvil. */
+    fun localSource(ctx: Context, uri: android.net.Uri, item: MediaItem): MediaSource =
+        ProgressiveMediaSource.Factory(androidx.media3.datasource.DefaultDataSource.Factory(ctx)).createMediaSource(item)
+
     fun newPlayer(ctx: Context): ExoPlayer {
         // Búfer corto para empezar a reproducir antes
         // Búfer mínimo para arrancar: 0,4 s (antes 0,7 s); tras un corte, 1 s

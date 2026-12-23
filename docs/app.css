@@ -181,6 +181,23 @@ body.has-mbar #view{padding-bottom:124px}
 .mleft .vol{width:min(100%,42vh);padding:0 10px 0 0}.mleft .vol input{flex:1;width:auto;min-width:0}
 
 .mqh{display:flex;align-items:center;gap:8px;min-height:44px;margin-bottom:6px;padding-left:8px}.mqh span:first-child{flex:1}
+/* Descargas: ventana para elegir calidad y avance */
+.dlg{position:fixed;inset:0;z-index:150;background:#0009;display:flex;align-items:center;justify-content:center;padding:20px;animation:pop .18s var(--ease)}
+.dlp{width:min(460px,100%);max-height:min(680px,100%);display:flex;flex-direction:column;background:#1b1b20;border:1px solid #ffffff1f;border-radius:22px;box-shadow:0 30px 90px #000d;overflow:hidden}
+.kind-tv .dlp{width:62vmin;max-height:92vh}
+.dld{padding:14px 20px 4px;flex:none}.dld .mtabs{margin:0}.dld .mtabs button:disabled{opacity:.4;cursor:default}.dld .mtabs+.cm:not(:empty){margin-top:10px}
+.dlb{overflow-y:auto;overscroll-behavior:contain;padding:4px 10px 12px}.dlb h3{font-size:.86em;color:var(--sub);font-weight:600;margin:14px 10px 4px;letter-spacing:0}
+.dlb .loading{padding:36px 0}
+button.dlo{width:100%;justify-content:space-between;text-align:left;gap:14px;background:none;border-radius:14px;padding:8px 12px;min-height:52px}button.dlo:hover{background:#ffffff14}button.dlo:active{transform:none}
+button.dlo:focus-visible{border-radius:14px;outline-offset:-2px}
+button.dlo.last{background:#ffffff0f}.dlo .cm{font-weight:400;flex:none}.dlo .si{display:flex;flex-direction:column;flex:1;min-width:0}.dlo .si .cm{white-space:normal;line-height:1.3}
+.warn{color:#ffc46b!important;padding:10px 12px 0}
+.dls{position:fixed;right:18px;bottom:18px;z-index:70;width:min(340px,calc(100vw - 36px));display:flex;flex-direction:column;background:#1b1b20;border:1px solid #ffffff1f;border-radius:18px;box-shadow:0 20px 60px #000b;padding:6px;animation:pop .25s var(--ease)}
+.has-mbar .dls{bottom:96px}.kind-tv .dls{width:46vmin}
+.dlr{display:flex;align-items:center;gap:8px;padding:8px 6px 8px 12px}.dlr .si{flex:1;min-width:0}.dlr .ct{-webkit-line-clamp:1;font-size:.94em;margin:0}.dlr button{background:none;padding:0;min-width:40px;min-height:40px;color:var(--sub)}.dlr button.ghost{padding:0 12px}.dlr button:hover{background:#ffffff14;color:#fff}
+.dlr.bad .cm{color:#ff8791}.dlok{color:#6fdc8c;padding:0 10px}
+.dlbar{height:3px;border-radius:3px;background:#ffffff24;margin-top:7px;overflow:hidden}.dlbar i{display:block;height:100%;background:var(--red);border-radius:3px;transition:width .4s linear}
+.dlbar.go i{width:35%;animation:dlgo 1.2s ease-in-out infinite}@keyframes dlgo{0%{transform:translateX(-100%)}100%{transform:translateX(290%)}}
 button.ghost{background:none;color:var(--sub);font-size:.92em}button.ghost:hover{background:#ffffff14;color:#fff}button.ghost .ic{width:1.15em;height:1.15em}
 
 /* Resultados de búsqueda de música: ventana flotante */

@@ -66,6 +66,12 @@ object Remote {
         "https://i.ytimg.com/vi/${a.getString("id")}/hqdefault.jpg")
     private fun track(a: JSONObject) = Track(id(a), text(a, "t"), text(a, "c"), a.optLong("d", -1).takeIf { it >= 0 })
 
+    /** Una canción por su vídeo o, si aún no se le ha buscado (importada de Spotify), por su puesto en la lista. */
+    private fun song(a: JSONObject): Track = if (a.optString("id").isNotEmpty()) track(a)
+        else Music.queue.getOrNull(a.optInt("i", -1))?.takeIf { it.title == a.optString("t") } ?: error("esa canción ya no está en la lista")
+    private fun choices(l: List<DlChoice>, id: String?) = JSONArray().also { a -> l.forEach { c ->
+        a.put(JSONObject().put("q", c.key).put("l", c.label).put("n", c.note).put("s", fmtSize(c.size) ?: "").put("h", Downloads.has(id, c.key))) } }
+
     private fun musicState(): JSONObject {
         val q = JSONArray()
         Music.queue.take(300).forEach { t ->
@@ -173,6 +179,35 @@ object Remote {
         "music.vibe" -> { main { Music.updateVibe(a.optString("v").take(200)) }; musicState() }
         "lyrics" -> Lyrics.find(track(a), a.optDouble("d", 0.0).takeIf { it > 0 })
         "music.clear" -> { main { Music.clear() }; musicState() }
+
+        // ----- Descargas: en el móvil o, pasando por el puente, en el ordenador donde está la web
+        "dl.options" -> {
+            val vid = a.optString("k") == "v"
+            val r = JSONObject().put("m", !Repo.unmetered()).put("last", Downloads.lastChoice(vid))
+            if (a.optBoolean("all")) r.put("a", choices(DlPlan.audio(null, Music.queue.sumOf { it.duration ?: 210L }), null)).put("n", Music.queue.size)
+            else {
+                val t = if (vid) null else song(a)
+                val v = if (vid) video(a) else t!!.id?.let { Video(it, t.title, t.artist, t.duration, null, "") }
+                val st = v?.let { try { Repo.fastStreams(it) } catch (e: CancellationException) { throw e } catch (_: Exception) { null } }
+                if (vid) r.put("v", choices(st?.let { DlPlan.video(it) } ?: listOf(1080, 720, 480, 360).map { DlChoice("v$it", "${it}p", "", null) }, v?.id))
+                r.put("a", choices(DlPlan.audio(st, v?.duration ?: t?.duration), v?.id))
+            }
+        }
+        "dl.start" -> {
+            val q = a.getString("q").also { require(DlPlan.valid(it)) { "calidad no válida" } }
+            val web = a.optString("w").ifEmpty { null }?.also { require(Regex("[a-z0-9]{32,64}").matches(it)) { "clave no válida" } }
+            var k = ""
+            if (a.optString("k") == "v") { val v = video(a); main { k = Downloads.add(v, q, send = web) } }
+            else { val t = song(a); main { k = Downloads.add(t, q, send = web) } }
+            JSONObject().put("k", k)
+        }
+        "dl.all" -> { val q = a.getString("q"); require(DlPlan.isAudio(q)) { "calidad no válida" }
+            var n = 0; main { n = Downloads.addAll(Music.queue, q) }; JSONObject().put("n", n) }
+        "dl.state" -> JSONObject().put("l", JSONArray().also { l ->
+            Downloads.items.let { all -> all.filter { it.active }.take(20) + all.filter { !it.active }.takeLast(10) }.forEach { d ->
+                l.put(JSONObject().put("k", d.key).put("t", d.title.take(120)).put("s", d.state.name).put("p", (d.progress * 100).toInt()).put("n", d.label).put("w", d.send != null)) }
+        }).put("left", Downloads.items.count { it.active })
+        "dl.cancel" -> { val k = a.optString("k"); main { if (k.isEmpty()) Downloads.cancelAll() else Downloads.cancel(k) }; JSONObject() }
         else -> throw IllegalArgumentException("método desconocido: $m")
     }
 }

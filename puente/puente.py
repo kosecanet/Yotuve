@@ -5,6 +5,10 @@ Es un buzón en memoria por "temas" (pub/sub por HTTP, compatible con el formato
   POST /<tema>        publica el cuerpo como mensaje
   GET  /<tema>/sse    recibe los mensajes (navegador, EventSource)
   GET  /<tema>/json   recibe los mensajes, una línea JSON por mensaje (app)
+y un tubo para descargar en la pantalla lo que prepara el móvil:
+  GET  /f             dice si admite envíos
+  POST /f/<clave>     el móvil sube un fichero
+  GET  /f/<clave>     el navegador lo recibe a la vez, una sola vez; no se guarda aquí
 Los temas son aleatorios y secretos (van en el QR). No guarda nada en disco, no escribe registros y no
 conserva mensajes: si nadie está escuchando, el mensaje se pierde. La IP solo se usa, en memoria, para limitar.
 Solo usa la biblioteca estándar de Python 3.8 o posterior.
@@ -19,6 +23,7 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import quote, unquote
 
 
 def _env(nombre, defecto):
@@ -36,9 +41,15 @@ class Config:
         self.escuchas = int(_env("ESCUCHAS", "600"))         # conexiones de escucha abiertas a la vez
         self.escuchas_ip = int(_env("ESCUCHAS_IP", "20"))    # ... por dirección
         self.max_bytes = int(_env("MAX_BYTES", "8192"))      # tamaño máximo de un mensaje
+        self.envios = int(_env("ENVIOS", "6"))               # ficheros pasando a la vez (0 = no admitir envíos)
+        self.envios_ip = int(_env("ENVIOS_IP", "2"))         # ... por dirección
+        self.envio_mb = int(_env("ENVIO_MB", "4096"))        # tamaño máximo de un fichero
+        self.espera = int(_env("ESPERA", "90"))              # segundos que un envío espera a que lo recojan
 
 
 TEMA = re.compile(r"^[a-z0-9]{8,40}$")
+CLAVE = re.compile(r"^[a-z0-9]{32,64}$")
+TROZO = 65536
 
 
 def grupo_ip(ip):
@@ -119,9 +130,64 @@ class Buzon:
         return len(colas)
 
 
+class Envio:
+    """Un fichero que pasa del móvil al navegador: solo hay en memoria unos trozos (1 MB como mucho)."""
+
+    def __init__(self, nombre, tam, ip):
+        self.nombre = nombre
+        self.tam = tam
+        self.ip = ip
+        self.cola = queue.Queue(maxsize=16)
+        self.recogido = threading.Event()
+        self.fin = threading.Event()
+        self.ok = False
+        self.roto = False
+
+
+class Envios:
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.cambio = threading.Condition()
+        self.abiertos = {}   # clave -> Envio
+
+    def abrir(self, clave, envio):
+        """0 si se puede; si no, el código de error."""
+        with self.cambio:
+            if clave in self.abiertos:
+                return 409
+            if len(self.abiertos) >= self.cfg.envios:
+                return 503
+            if sum(1 for e in self.abiertos.values() if e.ip == envio.ip) >= self.cfg.envios_ip:
+                return 429
+            self.abiertos[clave] = envio
+            self.cambio.notify_all()
+            return 0
+
+    def recoger(self, clave, espera):
+        """El envío, para quien lo pide primero. None si no existe o ya lo ha recogido alguien."""
+        with self.cambio:
+            self.cambio.wait_for(lambda: clave in self.abiertos, timeout=espera)
+            e = self.abiertos.get(clave)
+            if e is None or e.recogido.is_set():
+                return None
+            e.recogido.set()
+            return e
+
+    def cerrar(self, clave):
+        with self.cambio:
+            self.abiertos.pop(clave, None)
+
+
+def nombre_seguro(texto):
+    """Nombre de fichero para Content-Disposition: sin rutas ni caracteres de control."""
+    n = re.sub(r'[\x00-\x1f\x7f/\\]', " ", unquote(texto or "", errors="replace")).strip().strip(".")
+    return n[:200] or "yotuve"
+
+
 def crear_servidor(cfg=None):
     cfg = cfg or Config()
     buzon = Buzon(cfg)
+    envios = Envios(cfg)
 
     class Manejador(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.0"
@@ -179,6 +245,10 @@ def crear_servidor(cfg=None):
             ruta = self.path.split("?", 1)[0]
             if ruta == "/":
                 return self.responder(200, "Puente de yotuve\n")
+            if ruta == "/f" and cfg.envios > 0:
+                return self.responder(200, "envios")
+            if ruta.startswith("/f/"):
+                return self.entregar(ruta[3:])
             partes = ruta.strip("/").split("/")
             if len(partes) != 2 or partes[1] not in ("sse", "json") or not TEMA.match(partes[0]):
                 return self.responder(404, "no existe")
@@ -216,8 +286,103 @@ def crear_servidor(cfg=None):
                 self.wfile.write((datos + "\n").encode("utf-8"))
             self.wfile.flush()
 
+        # ---- envío de ficheros: el móvil sube y el navegador baja a la vez
+        def recibir(self, clave):
+            if not CLAVE.match(clave) or cfg.envios <= 0:
+                return self.responder(404, "no existe")
+            if not self.origen_ok():
+                return self.responder(403, "origen no permitido")
+            try:
+                n = int(self.headers.get("Content-Length", "-1"))
+            except ValueError:
+                n = -1
+            if n <= 0:
+                return self.responder(411, "falta Content-Length")
+            if n > cfg.envio_mb * 1024 * 1024:
+                return self.responder(413, "fichero demasiado grande")
+            ip = self.ip()
+            if not buzon.permitir(ip):
+                return self.responder(429, "demasiadas peticiones")
+            e = Envio(nombre_seguro(self.headers.get("X-Nombre")), n, ip)
+            error = envios.abrir(clave, e)
+            if error:
+                return self.responder(error, "no se admite ahora")
+            try:
+                if not e.recogido.wait(cfg.espera):
+                    with envios.cambio:   # justo ahora podría estar recogiéndolo alguien
+                        tarde = not e.recogido.is_set()
+                        if tarde:
+                            envios.abiertos.pop(clave, None)
+                    if tarde:
+                        return self.responder(408, "nadie lo ha recogido")
+                falta = n
+                while falta > 0 and not e.roto:
+                    trozo = self.rfile.read(min(TROZO, falta))
+                    if not trozo:
+                        break
+                    falta -= len(trozo)
+                    while not e.roto:
+                        try:
+                            e.cola.put(trozo, timeout=5)
+                            break
+                        except queue.Full:
+                            pass   # el navegador va más lento que el móvil: se espera (si se cuelga, lo corta quien entrega)
+                if falta > 0:
+                    e.roto = True
+                    return self.responder(502, "cortado")
+                e.fin.wait(120)
+                self.responder(200 if e.ok else 502, "ok" if e.ok else "cortado")
+            except OSError:
+                e.roto = True
+            finally:
+                envios.cerrar(clave)
+
+        def entregar(self, clave):
+            if not CLAVE.match(clave) or cfg.envios <= 0:
+                return self.responder(404, "no existe")
+            if not buzon.permitir(self.ip()):
+                return self.responder(429, "demasiadas peticiones")
+            e = envios.recoger(clave, min(20, cfg.espera))
+            if e is None:
+                return self.responder(404, "no existe o ya se ha descargado")
+            try:
+                self.connection.settimeout(60)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(e.tam))
+                ascii_ = re.sub(r'[^A-Za-z0-9 ._()-]', "_", e.nombre)
+                self.send_header("Content-Disposition", "attachment; filename=\"%s\"; filename*=UTF-8''%s" % (ascii_, quote(e.nombre, safe="")))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Content-Security-Policy", "sandbox")
+                self.send_header("X-Accel-Buffering", "no")
+                self.end_headers()
+                falta = e.tam
+                callado = 0
+                while falta > 0 and not e.roto:
+                    try:
+                        trozo = e.cola.get(timeout=5)
+                    except queue.Empty:
+                        callado += 5
+                        if callado >= 60:
+                            break
+                        continue
+                    callado = 0
+                    self.wfile.write(trozo)
+                    falta -= len(trozo)
+                self.wfile.flush()
+                e.ok = falta == 0
+            except OSError:
+                pass
+            finally:
+                if not e.ok:
+                    e.roto = True
+                e.fin.set()
+
         def do_POST(self):
             ruta = self.path.split("?", 1)[0].strip("/")
+            if ruta.startswith("f/"):
+                return self.recibir(ruta[2:])
             if not TEMA.match(ruta):
                 return self.responder(404, "no existe")
             if not self.origen_ok():
@@ -242,6 +407,7 @@ def crear_servidor(cfg=None):
 
     srv = Servidor((cfg.direccion, cfg.puerto), Manejador)
     srv.buzon = buzon
+    srv.envios = envios
     return srv
 
 

@@ -33,6 +33,13 @@ data class Track(
 /** Valoración guardada de una canción: 1 me gusta, -1 no me gusta. */
 data class Rating(val id: String, val r: Int, val title: String, val artist: String)
 
+/** Estado que pinta la pantalla y del que también se avisa al coche y a la notificación, que no ven Compose. */
+private class Shared<T>(v: T) : kotlin.properties.ReadWriteProperty<Any?, T> {
+    private var s by mutableStateOf(v)
+    override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>) = s
+    override fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: T) { if (s != value) { s = value; Music.touched() } }
+}
+
 /**
  * Modo música: solo sonido, con una lista (cola) que se puede importar de Spotify o YouTube, ampliar y reordenar.
  * Usa el mismo reproductor que los vídeos (así sigue sonando con la pantalla bloqueada y con controles en la
@@ -42,13 +49,13 @@ data class Rating(val id: String, val r: Int, val title: String, val artist: Str
 object Music {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
-    var queue by mutableStateOf<List<Track>>(emptyList())
-    var index by mutableStateOf(-1)
-    var active by mutableStateOf(false)      // el reproductor está en modo música
-    var shuffle by mutableStateOf(false)
-    var repeat by mutableStateOf(0)          // 0 no, 1 toda la lista, 2 una canción
+    var queue: List<Track> by Shared(emptyList())
+    var index: Int by Shared(-1)
+    var active: Boolean by Shared(false)      // el reproductor está en modo música
+    var shuffle: Boolean by Shared(false)
+    var repeat: Int by Shared(0)              // 0 no, 1 toda la lista, 2 una canción
     var status by mutableStateOf<String?>(null)
-    var loading by mutableStateOf(false)
+    var loading: Boolean by Shared(false)
     /** Frase de referencia para las canciones auto (p. ej. "años 80", "alegre"). */
     var vibe by mutableStateOf("")
 
@@ -95,7 +102,7 @@ object Music {
     }
 
     // ---------- Me gusta / No me gusta (registro guardado en el móvil)
-    var ratings by mutableStateOf<Map<String, Rating>>(emptyMap())
+    var ratings: Map<String, Rating> by Shared(emptyMap())
 
     fun ratingOf(t: Track?) = t?.id?.let { ratings[it]?.r } ?: 0
 
@@ -111,11 +118,14 @@ object Music {
         val m = ratings.toMutableMap()
         if (m[id]?.r == r) m.remove(id) else m[id] = Rating(id, r, t.title, t.artist)
         ratings = m; save()
-        onChanged?.invoke()
     }
 
-    /** Lo pone el servicio de Android Auto: se avisa al cambiar una valoración para refrescar los botones del coche. */
+    /** Lo pone el servicio de reproducción: se le avisa de cualquier cambio (lista, canción, valoración, aleatorio…). */
     var onChanged: (() -> Unit)? = null
+    private val ui = android.os.Handler(android.os.Looper.getMainLooper())
+    private val tell = Runnable { onChanged?.invoke() }
+    /** Varios cambios seguidos (índice, «cargando», lista) son un solo aviso. */
+    fun touched() { if (onChanged != null) { ui.removeCallbacks(tell); ui.post(tell) } }
 
     /** Cambia la frase de ambiente; las canciones auto que aún no han sonado se rehacen con ella. */
     fun updateVibe(v: String) {
@@ -155,30 +165,38 @@ object Music {
 
     private fun player(): ExoPlayer = PlayerHolder.get(App.instance)
 
-    /** Busca en YouTube la canción si aún no tiene vídeo (p. ej. viene de Spotify). */
     private suspend fun resolve(i: Int): Track? {
         val t = queue.getOrNull(i) ?: return null
         if (t.id != null) return t
+        val r = lookup(t) ?: return null
+        if (queue.getOrNull(i) == t) { queue = queue.toMutableList().also { it[i] = r }; save() }
+        return r
+    }
+
+    /** Busca en YouTube una canción de la que solo se sabe el nombre (p. ej. viene de Spotify). */
+    suspend fun lookup(t: Track): Track? {
         val found = runCatching { Innertube.musicSearch("${t.artist} ${t.title}").map { it.video } }.getOrDefault(emptyList())
             .ifEmpty { runCatching { Innertube.search("${t.artist} ${t.title} audio") }.getOrDefault(emptyList()) }
         val best = found.firstOrNull { v -> t.duration == null || v.duration == null || kotlin.math.abs(v.duration - t.duration) <= 20 }
             ?: found.firstOrNull() ?: return null
-        val r = t.copy(id = best.id, thumb = best.thumb, duration = t.duration ?: best.duration)
-        if (queue.getOrNull(i) == t) { queue = queue.toMutableList().also { it[i] = r }; save() }
-        return r
+        return t.copy(id = best.id, thumb = best.thumb, duration = t.duration ?: best.duration)
     }
 
     /** Solo el audio de la canción (menos datos y batería que el vídeo). */
     private suspend fun source(i: Int, retry: Boolean = false): androidx.media3.exoplayer.source.MediaSource? {
         val t = resolve(i) ?: return null
+        val meta = MediaMetadata.Builder().setTitle(t.title).setArtist(t.artist)
+            .setArtworkUri(t.thumb?.let { android.net.Uri.parse(it) }).build()
+        // Descargada: suena desde el móvil, sin gastar datos ni esperar (la web no puede leerla: a ella, el enlace)
+        if (!retry && !Screen.on) Downloads.localAudio(t.id)?.let { uri ->
+            return PlayerCache.localSource(App.instance, uri, MediaItem.Builder().setUri(uri).setMediaId("music-${t.id}").setMediaMetadata(meta).build())
+        }
         val v = Video(t.id!!, t.title, t.artist, t.duration, null, t.thumb ?: "")
         val st = (if (retry) runCatching { Repo.audioStreams(v) } else runCatching { Repo.fastStreams(v) })
             .onFailure { lastFail = it.message?.lineSequence()?.firstOrNull { l -> l.isNotBlank() }?.take(90) }
             .getOrNull() ?: return null
         val url = st.audio ?: st.video
         urls[t.id!!] = url
-        val meta = MediaMetadata.Builder().setTitle(t.title).setArtist(t.artist)
-            .setArtworkUri(t.thumb?.let { android.net.Uri.parse(it) }).build()
         return PlayerCache.audioSource(App.instance, "music-${t.id}", url, st.ua,
             MediaItem.Builder().setUri(url).setMediaId("music-${t.id}").setMediaMetadata(meta))
     }
@@ -398,7 +416,8 @@ object Music {
             val p = player()
             ensureListener(p)
             if (p.isPlaying) fade(p, 0f, 400)
-            val src = preloaded?.takeIf { it.first == i }?.second ?: source(i)
+            // Con la web vinculada hace falta el enlace: lo preparado desde un fichero descargado no lo tiene
+            val src = preloaded?.takeIf { it.first == i && (!Screen.on || queue.getOrNull(i)?.id?.let { id -> urls[id] } != null) }?.second ?: source(i)
             preloaded = null
             loading = false
             if (index != i || !active) return@launch   // se ha cambiado, parado o vaciado mientras cargaba
@@ -453,6 +472,23 @@ object Music {
         if (Screen.on) { Screen.cmd("toggle"); return }
         val p = player()
         if (p.isPlaying) scope.launch { fade(p, 0f, 300); p.pause() } else { p.play(); scope.launch { fade(p, 1f, 400) } }
+    }
+
+    /** Desde fuera de la app (coche, volante, notificación, auriculares): dice qué quiere, no «lo contrario». */
+    fun setPlaying(on: Boolean) {
+        if (!active) { if (on) toggle(); return }
+        if (Screen.on) { if (Screen.paused == on) Screen.cmd(if (on) "play" else "pause"); return }
+        if (loading) return   // está a punto de empezar sola
+        val p = player()
+        if (on && !p.playWhenReady) { p.play(); scope.launch { fade(p, 1f, 400) } }
+        else if (!on && p.playWhenReady) scope.launch { fade(p, 0f, 300); p.pause() }
+    }
+
+    /** La lista entera en aleatorio, empezando por cualquiera. */
+    fun shuffleAll() {
+        if (queue.isEmpty()) return
+        if (!shuffle) toggleShuffle()
+        playAt(queue.indices.filter { ratingOf(queue[it]) != -1 }.randomOrNull() ?: queue.indices.random())
     }
 
     fun next() {

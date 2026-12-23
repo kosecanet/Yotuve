@@ -41,7 +41,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.util.UnstableApi
@@ -51,7 +50,6 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.io.File
 
 private val YtRed = Color(0xFFFF0000)
 private val Bg = Color(0xFF0F0F0F)
@@ -68,7 +66,6 @@ class MainVM : ViewModel() {
     var searching by mutableStateOf(false)
     var current by mutableStateOf<Video?>(null)
     var streams by mutableStateOf<Streams?>(null)
-    var dlProgress by mutableStateOf<Float?>(null)
     private var sugJob: Job? = null
     private var playJob: Job? = null
 
@@ -358,7 +355,6 @@ class MainVM : ViewModel() {
             catch (e: Exception) { castStatus = "No se pudo enviar a la TV" }
         }
     }
-    var dlId by mutableStateOf<String?>(null)   // vídeo que se está descargando
 
     /** Cierra el vídeo y para el sonido (como al salir del reproductor en YouTube). */
     fun closeVideo(tellScreen: Boolean = true) {
@@ -390,7 +386,6 @@ class MainVM : ViewModel() {
         if (screenOffId != v.id) screenOffId = null
         current = v; streams = null; error = null; details = null
         Diag.t0 = System.currentTimeMillis(); Diag.links = ""
-        dlProgress = if (dlId == v.id) dlProgress else null
         details = null; showComments = false; channelAvatar = null; related = emptyList()
         if (casting) castLoad(v, Positions.get(v.id))
         prefetchJob?.cancel()
@@ -584,36 +579,6 @@ class MainVM : ViewModel() {
         PlayerHolder.current()?.let { it.seekTo(0); it.play() }
     }
 
-    private var cancelled = false
-
-    fun download(ctx: Context, share: Boolean, video: Video? = current) {
-        val v = video ?: return
-        if (dlId != null) {
-            Toast.makeText(ctx, "Espera a que termine la descarga actual o cancélala", Toast.LENGTH_SHORT).show(); return
-        }
-        dlId = v.id; cancelled = false
-        viewModelScope.launch {
-            dlProgress = 0f
-            try {
-                val f = Repo.download(ctx, v) { p -> if (current?.id == v.id) dlProgress = p.coerceIn(0f, 0.99f) }
-                if (current?.id == v.id) dlProgress = 1f
-                if (share) shareFile(ctx, f, v.title)
-                else Toast.makeText(ctx, "Guardado en Descargas/yotuve", Toast.LENGTH_LONG).show()
-            } catch (e: Exception) {
-                if (current?.id == v.id) dlProgress = null
-                if (cancelled) Toast.makeText(ctx, "Descarga cancelada", Toast.LENGTH_SHORT).show()
-                else Toast.makeText(ctx, "Error al descargar: ${e.message}", Toast.LENGTH_LONG).show()
-            } finally { dlId = null }
-        }
-    }
-
-    /** Para la descarga en curso y borra el fichero a medias. */
-    fun cancelDownload(ctx: Context) {
-        val id = dlId ?: return
-        cancelled = true
-        Repo.cancelDownload(ctx, id)
-    }
-
     // Al final de la clase: así todas las propiedades ya están creadas antes de usarlas
     init {
         owner = this
@@ -640,17 +605,6 @@ class MainVM : ViewModel() {
             }
         }
     }
-}
-
-private fun shareFile(ctx: Context, f: File, title: String) {
-    val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
-    val i = Intent(Intent.ACTION_SEND).apply {
-        type = "video/mp4"
-        putExtra(Intent.EXTRA_STREAM, uri)
-        putExtra(Intent.EXTRA_SUBJECT, title)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    ctx.startActivity(Intent.createChooser(i, "Compartir vídeo"))
 }
 
 // ---------------------------------------------------------------- Activity
@@ -803,6 +757,7 @@ fun AppScreen(vm: MainVM) {
     if (vm.current != null && vm.minimized && !vm.shortsOpen && !vm.pip && !vm.musicOpen) MiniPlayer(vm)
     // Música sonando y estás en otra pantalla: barra abajo
     if (Music.active && !vm.musicOpen && vm.current == null && !vm.shortsOpen && !vm.searching) MusicMiniBar { vm.openMusic() }
+    DownloadHost()
     }
 }
 
@@ -1127,24 +1082,14 @@ fun PlayerScreen(vm: MainVM, v: Video) {
                     Music.add(Track(v.id, v.title, v.channel, v.duration))
                     Toast.makeText(ctx, "Añadida al modo música", Toast.LENGTH_SHORT).show()
                 }
-                Pill(Icons.Default.Download, if (vm.dlProgress == 1f) "Descargado" else "Descargar") { vm.download(ctx, share = false) }
-                Pill(Icons.Default.Share, "Compartir") { vm.download(ctx, share = true) }
+                Pill(Icons.Default.Download, "Descargar") { Downloads.ask = DlAsk(video = v) }
+                Pill(Icons.Default.Share, "Compartir") { Downloads.ask = DlAsk(video = v, share = true) }
                 Pill(Icons.Default.Link, "Enlace") {
                     ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
                         .putExtra(Intent.EXTRA_TEXT, v.url), "Compartir enlace"))
                 }
             }
-            vm.dlProgress?.takeIf { it < 1f }?.let {
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        LinearProgressIndicator(progress = { it }, color = YtRed, modifier = Modifier.fillMaxWidth())
-                        Text("Descargando… ${(it * 100).toInt()} %", color = Sub, fontSize = 12.sp)
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Pill(Icons.Default.Close, "Cancelar") { vm.cancelDownload(ctx) }
-                }
-            }
+            DownloadBar(Modifier.padding(top = 10.dp))
             HorizontalDivider(Modifier.padding(top = 12.dp), color = Color(0xFF272727))
         }
     })
