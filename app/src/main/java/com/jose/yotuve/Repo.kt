@@ -464,6 +464,7 @@ object Repo {
         val st = runCatching { Innertube.streams(v, 1080).st }.getOrNull() ?: return@withContext
         synchronized(streamsCache) { streamsCache[v.id] = System.currentTimeMillis() to st }
         synchronized(fromDirect) { fromDirect += v.id }
+        Http.preconnect(st.video)
     }
 
     /** Datos del vídeo con yt-dlp (solo si la petición directa de datos falla). */

@@ -40,7 +40,9 @@ class App : Application() {
                 setStatus("Error iniciando yt-dlp"); return@launch
             }
             // yt-dlp en carpeta (código compilado guardado): solo hace algo la primera vez y tras cada actualización
-            exclusive { YtdlpDir.prepare() }
+            // y sin prisa: al abrir la app, el móvil es para la pantalla y el primer vídeo
+            kotlinx.coroutines.delay(8000)
+            prepareYtdlp()
             // Comprobar actualización de yt-dlp como mucho cada 12 h, y no nada más abrir
             val prefs = getSharedPreferences("ajustes", MODE_PRIVATE)
             if (System.currentTimeMillis() - prefs.getLong("ytdlp_check", 0) > 12 * 3600_000L) {
@@ -50,9 +52,14 @@ class App : Application() {
         }
     }
 
+    private suspend fun prepareYtdlp() {
+        // La extracción de prueba va aparte: no bloquea a quien necesite yt-dlp mientras tanto
+        if (exclusive { YtdlpDir.prepare() }) { gate.acquire(); try { YtdlpDir.warmYoutube() } finally { gate.release() } }
+    }
+
     /** Actualiza yt-dlp esperando a que no haya ninguna ejecución en marcha. */
     suspend fun updateNow() {
-        exclusive { autoUpdate(); YtdlpDir.prepare() }   // tras actualizar, la librería deja un .zip: se vuelve a descomprimir
+        exclusive { autoUpdate() }; prepareYtdlp()   // tras actualizar, la librería deja un .zip: se vuelve a descomprimir
         getSharedPreferences("ajustes", MODE_PRIVATE).edit().putLong("ytdlp_check", System.currentTimeMillis()).apply()
         if (status != null) { kotlinx.coroutines.delay(4000); setStatus(null) }
     }

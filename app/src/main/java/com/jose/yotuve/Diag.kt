@@ -63,12 +63,28 @@ object Diag {
         return "HTTP $code, primer dato $first ms, ${size / 1024} KB en $ms ms (${size * 8L / ms} kbit/s), calidades ${st.videos.joinToString("/") { it.height.toString() }.ifBlank { "única" }}${if (st.dash != null) ", DASH" else ""}"
     }
 
+    /** Lo que tarda el reproductor de verdad, sin sonido ni imagen en pantalla, desde que tiene el enlace. */
+    private suspend fun firstFrame(v: Video, st: Streams): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+        val p = PlayerCache.newPlayer(App.instance)
+        try {
+            p.volume = 0f; p.setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT, false)   // sin cortar lo que suene
+            p.setMediaSource(PlayerCache.source(App.instance, v, st, st.videoFor(720)), 30_000); p.prepare()
+            val t = System.currentTimeMillis()
+            while (p.playbackState != androidx.media3.common.Player.STATE_READY) {
+                p.playerError?.let { return@withContext "ERROR ${it.errorCodeName}" }
+                if (System.currentTimeMillis() - t > 12_000) return@withContext "no arranca en 12 s"
+                kotlinx.coroutines.delay(10)
+            }
+            "lista${p.videoFormat?.let { " a ${it.height}p" } ?: ""}"
+        } finally { p.release() }
+    }
+
     /** Prueba completa (unos 30 s). [progress]: por dónde va. */
     suspend fun measure(progress: (String) -> Unit = {}): String = running.withLock {
         val ctx = App.instance; val o = StringBuilder()
         val pi = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0) }.getOrNull()
         o.append("yotuve ${pi?.versionName} · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} · ${SimpleDateFormat("dd/MM HH:mm", Locale.ROOT).format(Date())}\n")
-        o.append("red: ${if (Repo.unmetered()) "wifi" else "datos"} · yt-dlp ${runCatching { YoutubeDL.getInstance().versionName(ctx) }.getOrNull() ?: "?"} (${if (YtdlpDir.unpackedRoot() != null) "carpeta" else "zip"})")
+        o.append("red: ${if (Repo.unmetered()) "wifi" else "datos"} · yt-dlp ${runCatching { YoutubeDL.getInstance().versionName(ctx) }.getOrNull() ?: "?"} (${if (YtdlpDir.unpackedRoot() != null) "carpeta" else "zip" + (YtdlpDir.problem?.let { ": $it" } ?: "")})")
         o.append(" · listo=${App.ready} · directo=${if (Innertube.directResting) "en pausa" else "activo"} · pantalla web=${if (Screen.on) "sí" else "no"}\n\n")
 
         val before = history()   // antes de la prueba, para no mezclar
@@ -82,12 +98,13 @@ object Diag {
         list.forEachIndexed { n, v ->
             progress("Vídeo ${n + 1} de ${list.size}…")
             o.append("\nvídeo ${v.id}\n")
-            for (who in listOf("visionos", "android_vr")) {
+            // El orden se alterna: el segundo encuentra la conexión ya abierta y juega con ventaja
+            for (who in listOf("visionos", "android_vr").let { if (n % 2 == 1) it.reversed() else it }) {
                 var st: Streams? = null
                 step(o, "  directo $who", 9000) { val r = Innertube.probe(who, v); st = r.first; if (r.first != null) "OK" else r.second.ifBlank { "nada" } }
-                st?.let { s -> step(o, "    descarga", 12_000) { check(s) } }
+                st?.let { s -> step(o, "    descarga", 12_000) { check(s) }; step(o, "    imagen en el reproductor", 15_000) { firstFrame(v, s) } }
             }
-            if (n < 2) {
+            if (n < 1) {
                 var st: Streams? = null
                 step(o, "  yt-dlp completo", 40_000) { st = Repo.measureYtdlp(v); "OK" }
                 st?.let { s -> step(o, "    descarga", 12_000) { check(s) } }

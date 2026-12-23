@@ -5,7 +5,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
@@ -31,9 +31,8 @@ object PlayerCache {
 
     /** [ua]: el mismo User-Agent con el que se pidieron los enlaces (YouTube lo comprueba). */
     private fun factory(ctx: Context, ua: String? = null): CacheDataSource.Factory {
-        val http = DefaultHttpDataSource.Factory()
-            .setUserAgent(ua ?: CHROME_UA)
-            .setAllowCrossProtocolRedirects(true)
+        // Con el cliente común: imagen, sonido y saltos aprovechan conexiones ya abiertas (ver Http.preconnect)
+        val http = OkHttpDataSource.Factory(Http.media).setUserAgent(ua ?: CHROME_UA)
         return CacheDataSource.Factory()
             .setCache(cache(ctx))
             .setUpstreamDataSourceFactory(http)

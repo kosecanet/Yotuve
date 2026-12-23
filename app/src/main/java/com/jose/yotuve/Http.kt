@@ -1,6 +1,7 @@
 package com.jose.yotuve
 
 import okhttp3.ConnectionPool
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -16,11 +17,28 @@ import java.util.concurrent.TimeUnit
 object Http {
     val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectionPool(ConnectionPool(6, 10, TimeUnit.MINUTES))
+            .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
             .build()
+    }
+
+    /** Para el vídeo: las mismas conexiones, con más paciencia si la red va justa. */
+    val media: OkHttpClient by lazy { client.newBuilder().readTimeout(15, TimeUnit.SECONDS).build() }
+
+    /**
+     * Abre dos conexiones (imagen y sonido) con el servidor de donde vendrá un vídeo, antes de que haga falta:
+     * al empezar, el primer dato no espera al saludo de seguridad. No descarga nada del vídeo.
+     */
+    fun preconnect(mediaUrl: String) {
+        val host = mediaUrl.toHttpUrlOrNull()?.takeIf { it.host.endsWith(".googlevideo.com") }?.host ?: return
+        repeat(2) {
+            media.newCall(Request.Builder().url("https://$host/generate_204").build()).enqueue(object : okhttp3.Callback {
+                override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {}
+                override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) { response.close() }
+            })
+        }
     }
 
     private val JSON = "application/json".toMediaType()

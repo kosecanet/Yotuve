@@ -1,6 +1,5 @@
 package com.jose.yotuve
 
-import android.util.Log
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import java.io.File
@@ -24,9 +23,23 @@ object YtdlpDir {
     fun unpackedRoot(): File? = main().takeIf { it.isDirectory }
 
     /** Descomprime yt-dlp si hace falta. Bloquea: llamar desde un hilo de fondo y con el acceso exclusivo. */
-    fun prepare() {
+    /** Por qué sigue en .zip (para el medidor); null si no ha habido problemas. */
+    @Volatile var problem: String? = null; private set
+
+    /** true si acaba de descomprimirse (conviene llamar luego a [warmYoutube]). */
+    fun prepare(): Boolean {
         val f = main()
-        if (!f.isFile) return                       // ya es una carpeta (o no existe todavía)
+        if (!f.isFile) return false                 // ya es una carpeta (o no existe todavía)
+        // Si con esta misma versión ya falló, no se repite el trabajo en cada arranque: como mucho una vez al día
+        val prefs = App.instance.getSharedPreferences("ajustes", android.content.Context.MODE_PRIVATE)
+        val mark = "${f.length()}"
+        if (prefs.getString("zip_fallo", null) == mark && System.currentTimeMillis() - prefs.getLong("zip_fallo_t", 0) < 86_400_000L) {
+            problem = prefs.getString("zip_motivo", "?"); return false
+        }
+        fun failed(why: String) {
+            problem = why; Diag.log("yt-dlp sigue en zip: $why")
+            prefs.edit().putString("zip_fallo", mark).putLong("zip_fallo_t", System.currentTimeMillis()).putString("zip_motivo", why).apply()
+        }
         val t0 = System.currentTimeMillis()
         val tmp = File(dir(), "unpack_tmp")
         val bak = File(dir(), "yt-dlp.zip.bak")
@@ -46,27 +59,29 @@ object YtdlpDir {
             check(f.renameTo(bak)) { "no se pudo apartar el zip" }
             if (!tmp.renameTo(f)) { bak.renameTo(f); error("no se pudo colocar la carpeta") }
             // Primera ejecución: Python compila y guarda el código. Si no arranca, se vuelve al .zip.
+            var why = "no contesta"
             val ok = try {
                 val r = YoutubeDL.getInstance().execute(YoutubeDLRequest(emptyList<String>()).apply {
                     addOption("--version") })
                 r.out.trim().isNotEmpty()
-            } catch (e: Throwable) { Log.w("yotuve", "yt-dlp en carpeta: ${e.message}"); false }
+            } catch (e: Throwable) { why = "no arranca: ${(e.message ?: e.javaClass.simpleName).takeLast(160).replace('\n', ' ')}"; false }
             if (!ok) {
                 f.deleteRecursively(); bak.renameTo(f)
-                Log.w("yotuve", "yt-dlp en carpeta no arranca: se mantiene el .zip"); return
+                failed(why); return false
             }
-            bak.delete()
-            warmYoutube()
-            Log.i("yotuve", "yt-dlp descomprimido en ${System.currentTimeMillis() - t0} ms")
+            bak.delete(); problem = null
+            Diag.log("yt-dlp descomprimido en ${fmtSec(System.currentTimeMillis() - t0)}")
+            return true
         } catch (e: Throwable) {
-            Log.w("yotuve", "descomprimir yt-dlp: ${e.message}")
+            failed("al descomprimir: ${e.javaClass.simpleName} ${(e.message ?: "").take(120)}")
             tmp.deleteRecursively()
             if (!main().exists() && bak.exists()) bak.renameTo(main())     // el .zip original, intacto
+            return false
         } finally { App.setStatus(null) }
     }
 
     /** Una extracción de prueba para que Python compile también el extractor de YouTube (se ignora el resultado). */
-    private fun warmYoutube() {
+    fun warmYoutube() {
         runCatching {
             YoutubeDL.getInstance().execute(YoutubeDLRequest("https://www.youtube.com/watch?v=jNQXAC9IVRw").apply {
                 addOption("--skip-download"); addOption("-J"); addOption("--no-playlist"); addOption("--no-warnings")

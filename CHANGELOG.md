@@ -2,6 +2,14 @@
 
 La sección de arriba es la de la próxima versión: se usa como notas al publicar.
 
+## 23/12/2026 · Arranque del vídeo más ágil
+
+- El reproductor usa las conexiones que la app ya tiene abiertas, y con wifi se abren por adelantado las de los vídeos
+  preparados: el primer dato no espera al saludo de seguridad.
+- Preparar yt-dlp ya no compite con el primer vídeo al abrir la app: espera unos segundos, no bloquea mientras hace la
+  prueba y, si falla, no lo repite en cada arranque.
+- El medidor incluye lo que tarda en salir la imagen en el reproductor y por qué yt-dlp sigue en zip, si es el caso.
+
 ## 23/12/2026 · Medidor de velocidad
 
 - «Medir velocidad» en el menú ⋮ del móvil y en Ajustes de la web: prueba cada paso por separado (conexión, enlaces
