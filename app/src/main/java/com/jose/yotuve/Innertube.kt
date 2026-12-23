@@ -118,14 +118,7 @@ object Innertube {
                            val model: String, val sdk: Int?, val os: String, val osVersion: String)
 
     /** Texto de _base.py del yt-dlp instalado (null si no se puede leer). */
-    private val ytdlpBase: String? by lazy {
-        runCatching {
-            val root = YtdlpDir.unpackedRoot()
-            if (root != null) java.io.File(root, "yt_dlp/extractor/youtube/_base.py").takeIf { it.isFile }?.readText()
-            else java.util.zip.ZipFile(java.io.File(App.instance.noBackupFilesDir, "youtubedl-android/yt-dlp/yt-dlp")).use { z ->
-                z.getEntry("yt_dlp/extractor/youtube/_base.py")?.let { e -> z.getInputStream(e).bufferedReader().readText() } }
-        }.getOrNull()
-    }
+    private val ytdlpBase: String? by lazy { YtdlpDir.read("yt_dlp/extractor/youtube/_base.py") }
 
     /**
      * Datos de un cliente, leídos del propio yt-dlp instalado en la app (así, cuando yt-dlp se actualiza porque
@@ -151,8 +144,13 @@ object Innertube {
         load("visionos", Cli("VISIONOS", 101, "1.02", "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 " +
             "(KHTML, like Gecko) Version/26.0 Safari/605.1.15", "Apple", "RealityDevice17,1", null, "visionOS", "26.5.23O471"))
     }
+    /** Para los vídeos «para niños»: YouTube no se los da a los otros dos (es lo mismo que hace yt-dlp). */
+    private val kids: Cli by lazy {
+        load("ios_producer", Cli("IOS_PRODUCER", 92, "0.147.945", "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            "Apple", "iPhone16,2", null, "iPhone", "18.3.2.22D82"))
+    }
     /** Lee ya los datos de los clientes (abre el fichero de yt-dlp una sola vez, al iniciar). */
-    fun init() { vision; vr }
+    fun init() { vision; vr; kids }
 
     /** Resultado de pedir los enlaces directamente: [st] null si no los dio, y entonces [why] dice por qué. */
     class Direct(val st: Streams?, val why: String = "", val client: String = "") {
@@ -184,18 +182,26 @@ object Innertube {
         fun ok(st: Streams, who: String): Direct { synchronized(this) { refused = 0 }; return Direct(st, "", who) }
         val (st, why) = streamsWith(vision, v, maxHeight, visit)
         if (st != null) return ok(st, "visionos")
+        // No disponible para este cliente: casi siempre, un vídeo infantil
+        var also = ""
+        if ("UNPLAYABLE" in why || "ERROR" in why) {
+            Diag.hard = v
+            val (k, whyKids) = streamsWith(kids, v, maxHeight, visit)
+            if (k != null) return ok(k, "ios_producer")
+            also = "; infantil: $whyKids"
+        }
         // Pide sesión con una visita que ya tiene un rato: se abre otra y se prueba una vez más
-        if ("LOGIN" in why && "edad" !in why && visit != null && visit.age > 10 * 60_000)
+        if ("LOGIN" in why && "(edad)" !in why && visit != null && visit.age > 10 * 60_000)
             streamsWith(vision, v, maxHeight, visit(60_000)).first?.let { return ok(it, "visionos (visita nueva)") }
         // El otro cliente, solo si no ha sido un «no» y queda tiempo
         if ("estado" !in why && System.currentTimeMillis() - t0 < 2500)
             streamsWith(vr, v, maxHeight, visit).first?.let { return ok(it, "vr") }
-        if ("LOGIN" in why && "edad" !in why) noteRefused()
-        return Direct(null, why + if (visit == null) " sin visita" else "")
+        if ("LOGIN" in why && "(edad)" !in why) noteRefused()
+        return Direct(null, why + also + if (visit == null) " sin visita" else "")
     }
 
     /** Para el medidor: un cliente concreto, sin contar aciertos ni fallos. */
-    suspend fun probe(who: String, v: Video): Pair<Streams?, String> = streamsWith(if (who == "visionos") vision else vr, v, 1080, visit())
+    suspend fun probe(who: String, v: Video): Pair<Streams?, String> = streamsWith(when (who) { "visionos" -> vision; "ios_producer" -> kids; else -> vr }, v, 1080, visit())
 
     /** La visita, sin esperar más de 2,5 s a que se abra (sigue abriéndose para el siguiente vídeo). */
     private suspend fun visit(maxAge: Long? = null): YtVisit.Visit? {
@@ -223,7 +229,7 @@ object Innertube {
         val play = j.optJSONObject("playabilityStatus"); val ps = play?.optString("status")
         if (ps != "OK") {
             val age = Regex("(?i)\\bage\\b|\\bedad\\b").containsMatchIn(play?.optString("reason") ?: "")
-            why = "estado $ps" + if (age) " (edad)" else ""; return@withContext null to why
+            why = "estado $ps" + (if (age) " (edad)" else "") + (play?.optString("reason")?.take(50)?.ifBlank { null }?.let { ": $it" } ?: ""); return@withContext null to why
         }
         val sd = j.optJSONObject("streamingData") ?: run { why = "sin streamingData"; return@withContext null to why }
         fun list(a: JSONArray?) = (0 until (a?.length() ?: 0)).map { a!!.getJSONObject(it) }.filter { it.has("url") }

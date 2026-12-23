@@ -31,6 +31,8 @@ object Diag {
     @Volatile var links = ""
     @Volatile var text = ""
     @Volatile var t0 = 0L
+    /** Último vídeo que YouTube no dio a los clientes normales (suele ser infantil): también se prueba. */
+    @Volatile var hard: Video? = null
 
     private val lines = ArrayDeque<String>()
     /** Un apunte. Sin títulos ni enlaces: solo el id del vídeo, tiempos y motivos. */
@@ -95,16 +97,18 @@ object Diag {
         step(o, "Visita nueva", 12_000) { YtVisit.get(0)?.describe() ?: "no se pudo abrir" }
 
         val list = (FeedCache.load().take(3).ifEmpty { History.list().take(3) }).ifEmpty { listOf(Video("jNQXAC9IVRw", "", "", null, null, "")) }
-        list.forEachIndexed { n, v ->
-            progress("Vídeo ${n + 1} de ${list.size}…")
-            o.append("\nvídeo ${v.id}\n")
+        val hardOne = hard; val all = if (hardOne != null) list.take(2) + hardOne else list
+        all.forEachIndexed { n, v ->
+            val kid = v === hardOne
+            progress("Vídeo ${n + 1} de ${all.size}…")
+            o.append("\nvídeo ${v.id}${if (kid) " (rechazado por los clientes normales)" else ""}\n")
             // El orden se alterna: el segundo encuentra la conexión ya abierta y juega con ventaja
-            for (who in listOf("visionos", "android_vr").let { if (n % 2 == 1) it.reversed() else it }) {
+            for (who in (if (kid) listOf("visionos", "ios_producer") else listOf("visionos", "android_vr")).let { if (n % 2 == 1 && !kid) it.reversed() else it }) {
                 var st: Streams? = null
                 step(o, "  directo $who", 9000) { val r = Innertube.probe(who, v); st = r.first; if (r.first != null) "OK" else r.second.ifBlank { "nada" } }
                 st?.let { s -> step(o, "    descarga", 12_000) { check(s) }; step(o, "    imagen en el reproductor", 15_000) { firstFrame(v, s) } }
             }
-            if (n < 1) {
+            if (n < 1 || kid) {
                 var st: Streams? = null
                 step(o, "  yt-dlp completo", 40_000) { st = Repo.measureYtdlp(v); "OK" }
                 st?.let { s -> step(o, "    descarga", 12_000) { check(s) } }

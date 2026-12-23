@@ -2,6 +2,14 @@
 
 La sección de arriba es la de la próxima versión: se usa como notas al publicar.
 
+## 23/12/2026 · Vídeos infantiles sin pasar por yt-dlp, y yt-dlp más ágil en Android recientes
+
+- YouTube no da los vídeos «para niños» a los clientes normales y acababan en yt-dlp (más de 20 s). Ahora se piden
+  directamente con el cliente que sí los tiene; si fallara, a yt-dlp ya se le dice cuál usar.
+- yt-dlp no se podía descomprimir en los Android recientes (rechazan su .zip porque lleva una línea delante) y arrancaba
+  siempre de la forma lenta. Corregido.
+- El medidor prueba también el último vídeo que dio problemas.
+
 ## 23/12/2026 · Arranque del vídeo más ágil
 
 - El reproductor usa las conexiones que la app ya tiene abiertas, y con wifi se abren por adelantado las de los vídeos

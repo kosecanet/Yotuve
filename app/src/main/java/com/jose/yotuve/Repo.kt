@@ -423,7 +423,7 @@ object Repo {
         val t1 = System.currentTimeMillis()
         val st: Streams = d?.st ?: run {
             val refused = d?.refused ?: true
-            val slow = App.instance.scope.async { runCatching { viaYtdlp(v, maxHeight, refused) } }
+            val slow = App.instance.scope.async { runCatching { viaYtdlp(v, maxHeight, refused, kids = d?.why?.contains("UNPLAYABLE") == true) } }
             if (d == null) {
                 val first = kotlinx.coroutines.selects.select<Any> { direct0.onAwait { it }; slow.onAwait { it } }
                 if (first is Innertube.Direct) d = first
@@ -441,11 +441,12 @@ object Repo {
     }
 
     /** Si YouTube ha rechazado la petición directa, el modo rápido (mismo tipo de cliente) fallaría igual: se salta. */
-    private suspend fun viaYtdlp(v: Video, maxHeight: Int, refused: Boolean): Streams {
+    private suspend fun viaYtdlp(v: Video, maxHeight: Int, refused: Boolean, kids: Boolean = false): Streams {
         waitReady()
         val fast = if (refused) null else try { extract(v, maxHeight, fast = true) }
             catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
-        return (fast ?: extract(v, maxHeight, fast = false)).first
+        // Infantil: se le dice ya qué cliente vale, en vez de que lo descubra tras fallar con los demás
+        return (fast ?: extract(v, maxHeight, fast = false, clients = if (kids) "ios_producer,visionos" else null)).first
     }
 
     /** Para el medidor: yt-dlp completo, sin usar ni guardar nada en memoria. */
