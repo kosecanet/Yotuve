@@ -17,7 +17,7 @@ class YtdlpDirTest {
 
     @Test fun conYSinLineaDelante() {
         for (p in listOf("#!/usr/bin/env python3\n", "")) {
-            val root = File.createTempFile("yt", "").also { it.delete(); it.mkdirs() }; val d = File(root, "x")
+            val root = File.createTempFile("ytdlp", "").also { it.delete(); it.mkdirs() }; val d = File(root, "x")
             YtdlpDir.unzipTo(zip(p).inputStream(), d)
             assertEquals("main", File(d, "__main__.py").readText()); assertEquals("hola", File(d, "yt_dlp/a.py").readText())
             assertFalse(File(root, "fuera.py").exists()); root.deleteRecursively()
