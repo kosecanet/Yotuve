@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- La copia de seguridad de Android no incluye el código de la pantalla vinculada (Android 12 en adelante) -->
+<data-extraction-rules>
+    <cloud-backup><exclude domain="sharedpref" path="pantalla.xml" /></cloud-backup>
+    <device-transfer><exclude domain="sharedpref" path="pantalla.xml" /></device-transfer>
+</data-extraction-rules>

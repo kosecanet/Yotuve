@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <external-files-path name="videos" path="Movies/" />
-    <files-path name="internal" path="." />
     <cache-path name="updates" path="updates/" />
+    <!-- Solo Android 8 y 9: ficheros descargados que se abren o comparten -->
+    <external-path name="musica" path="Music/yotuve/" />
+    <external-path name="descargas" path="Download/yotuve/" />
+    <external-files-path name="musica_app" path="Music/" />
+    <external-files-path name="descargas_app" path="Download/" />
 </paths>

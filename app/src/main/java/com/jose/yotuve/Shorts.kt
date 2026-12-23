@@ -157,8 +157,8 @@ fun ShortsScreen(vm: MainVM) {
             // Botones a la derecha
             Column(Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 8.dp, bottom = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                ShortButton(Icons.Default.Download, "Descargar") { vm.download(ctx, share = false, video = v) }
-                ShortButton(Icons.Default.Share, "Compartir") { vm.download(ctx, share = true, video = v) }
+                ShortButton(Icons.Default.Download, "Descargar") { Downloads.ask = DlAsk(video = v) }
+                ShortButton(Icons.Default.Share, "Compartir") { Downloads.ask = DlAsk(video = v, share = true) }
                 ShortButton(Icons.Default.Link, "Enlace") {
                     ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
                         .putExtra(Intent.EXTRA_TEXT, "https://youtube.com/shorts/${v.id}"), "Compartir enlace"))

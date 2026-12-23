@@ -41,7 +41,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.util.UnstableApi
@@ -51,7 +50,6 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.io.File
 
 private val YtRed = Color(0xFFFF0000)
 private val Bg = Color(0xFF0F0F0F)
@@ -68,7 +66,6 @@ class MainVM : ViewModel() {
     var searching by mutableStateOf(false)
     var current by mutableStateOf<Video?>(null)
     var streams by mutableStateOf<Streams?>(null)
-    var dlProgress by mutableStateOf<Float?>(null)
     private var sugJob: Job? = null
     private var playJob: Job? = null
 
@@ -104,7 +101,7 @@ class MainVM : ViewModel() {
     var channel by mutableStateOf<ChannelInfo?>(null)
     var channelError by mutableStateOf<String?>(null)
     var channelAvatar by mutableStateOf<String?>(null)
-    private val channelCache = HashMap<String, ChannelInfo>()
+    private val channelCache = Lru<String, ChannelInfo>(20)
     // Para volver al vídeo en el mismo punto tras ver un canal
     var resumeId: String? = null
     var resumePos = 0L
@@ -220,23 +217,16 @@ class MainVM : ViewModel() {
     var shortsOpen by mutableStateOf(false)
     var shortsStart = 0
 
-    private fun unmetered() = runCatching {
-        !App.instance.getSystemService(android.net.ConnectivityManager::class.java).isActiveNetworkMetered
-    }.getOrDefault(false)
+    private var prefetchJob: Job? = null
 
     /**
-     * Precarga en segundo plano (solo con wifi): pide los enlaces a yt-dlp (quedan 3 h en memoria)
-     * y, si [media], guarda en caché los primeros segundos para que empiece al instante.
+     * Precarga en segundo plano (solo con wifi) los enlaces de los primeros resultados: una petición muy
+     * pequeña por vídeo y nada de datos de vídeo. Se corta en cuanto abres un vídeo: manda el vídeo.
      */
-    private suspend fun prefetch(list: List<Video>, media: Boolean) {
-        if (!unmetered()) return
-        for (v in list) {
-            if (media && current != null) break   // si ya estás viendo un vídeo, no le quitamos velocidad
-            val st = runCatching { Repo.fastStreams(v) }.getOrNull() ?: continue
-            if (media && Positions.get(v.id) == 0L) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                PlayerCache.precache(App.instance, v.id, st, st.videoFor(Quality.target(App.instance, false, false)))
-            }
-        }
+    private fun prefetch(list: List<Video>) {
+        prefetchJob?.cancel()
+        if (!Repo.unmetered()) return
+        prefetchJob = viewModelScope.launch { for (v in list) { if (current != null) break; Repo.prefetchLinks(v) } }
     }
 
     fun openShorts(index: Int) {
@@ -265,7 +255,7 @@ class MainVM : ViewModel() {
             loading = true; error = null
             // Se enseña al instante el último inicio guardado y se refresca por detrás
             if (results.isNotEmpty()) loading = false
-            try { results = Repo.home(History.list()).also { FeedCache.save(it) } }
+            try { results = Repo.home(History.list()).also { FeedCache.save(it) }; prefetch(results.take(4)) }
             catch (e: Throwable) { if (results.isEmpty()) error = e.message }
             loading = false
             runCatching { Repo.shorts(History.list()) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { shorts = it }
@@ -301,6 +291,7 @@ class MainVM : ViewModel() {
         if (q.isBlank()) return
         push()
         if (fromUser) query = q
+        if (fromUser) Searches.add(q)   // las búsquedas que haces tú guían el inicio
         lastQuery = q; canLoadMore = true; channelOpen = false
         if (current != null) { minimized = true; fullscreen = false }   // sigue sonando en la miniventana
         searching = false; suggestions = emptyList(); searchFromVideo = false
@@ -308,11 +299,38 @@ class MainVM : ViewModel() {
             loading = true; error = null
             try { results = Repo.search(q) } catch (e: Throwable) { error = e.message }
             loading = false
-            prefetch(results.take(3), media = true)   // precarga: solo los primeros resultados de la búsqueda
+            prefetch(results.take(3))   // solo los enlaces de los 3 primeros resultados
         }
     }
 
     var pip by mutableStateOf(false)
+    /** Vídeo que ha fallado en la pantalla vinculada (o que se ha pedido ver en el móvil): ese se ve aquí. */
+    var screenOffId by mutableStateOf<String?>(null)
+    /** El vídeo actual va a la pantalla web vinculada (el móvil hace de mando). */
+    fun toScreen() = Screen.on && screenOffId != current?.id
+
+    /** La pantalla no pudo (o no quieres verlo allí): sigue en el móvil por donde iba. */
+    fun screenFail(silent: Boolean = false) {
+        val v = current ?: return
+        if (!silent) Toast.makeText(App.instance, "La pantalla no pudo reproducirlo; sigue en el móvil", Toast.LENGTH_LONG).show()
+        screenOffId = v.id
+        Screen.cmd("stop")
+        PlayerHolder.current()?.let { p ->
+            if (PlayerHolder.loadedId == v.id) { if (Screen.lastId == v.id && Screen.lastPos > 0) p.seekTo(Screen.lastPos * 1000); p.play() }
+        }
+    }
+
+    /** Vuelve a mandar a la pantalla lo que se estaba reproduciendo (recién vinculada o recargada). */
+    fun resendToScreen() {
+        if (Music.active) { Music.playAt(Music.index); return }
+        val v = current ?: return; val st = streams ?: return
+        if (!toScreen()) return
+        val p = PlayerHolder.current()
+        val pos = if (Screen.lastId == v.id && Screen.lastPos > 0) Screen.lastPos * 1000 else (p?.currentPosition ?: 0L)
+        p?.pause()
+        Screen.playVideo(v, st, pos)
+    }
+
     var casting by mutableStateOf(false)
     var castStatus by mutableStateOf<String?>(null)
 
@@ -337,15 +355,16 @@ class MainVM : ViewModel() {
             catch (e: Exception) { castStatus = "No se pudo enviar a la TV" }
         }
     }
-    var dlId by mutableStateOf<String?>(null)   // vídeo que se está descargando
 
     /** Cierra el vídeo y para el sonido (como al salir del reproductor en YouTube). */
-    fun closeVideo() {
+    fun closeVideo(tellScreen: Boolean = true) {
         minimized = false
         kidLock = false; cancelCountdown(); ended = false
         saveProgress()
         current = null; fullscreen = false; showComments = false
         if (casting) CastHelper.player?.stop()
+        if (tellScreen && toScreen()) Screen.cmd("stop")
+        screenOffId = null
         PlayerHolder.current()?.let { it.stop(); it.clearMediaItems() }
         PlayerHolder.loadedId = null
     }
@@ -364,10 +383,12 @@ class MainVM : ViewModel() {
         if (PlayerHolder.loadedId != v.id) PlayerHolder.current()?.let { p ->
             if (p.isPlaying) { crossfade = true; fadeVolume(p, 0.15f, 600) } else p.stop()
         }
+        if (screenOffId != v.id) screenOffId = null
         current = v; streams = null; error = null; details = null
-        dlProgress = if (dlId == v.id) dlProgress else null
+        Diag.t0 = System.currentTimeMillis(); Diag.links = ""
         details = null; showComments = false; channelAvatar = null; related = emptyList()
         if (casting) castLoad(v, Positions.get(v.id))
+        prefetchJob?.cancel()
         playJob?.cancel()
         detailsJob?.cancel()
         // 1º EL VÍDEO: solo los enlaces, nada más; arranca en cuanto los hay
@@ -386,8 +407,10 @@ class MainVM : ViewModel() {
         }
         // 2º INFORMACIÓN (en paralelo, petición ligera) y 3º RECOMENDADOS (cuando el vídeo ya suena)
         detailsJob = viewModelScope.launch {
+            waitPlaying(v.id)   // la ficha espera a que el vídeo esté sonando: no le quita red al arrancar
+            if (current?.id != v.id) return@launch
             val d = runCatching { Innertube.details(v) }.getOrNull()
-                ?: run { waitPlaying(); Repo.detailsFallback(v) }
+                ?: run { waitPlaying(v.id); Repo.detailsFallback(v) }
             if (current?.id != v.id) return@launch
             details = d
             d?.channelUrl?.let { url -> channelAvatar = channelCache[url]?.avatar }
@@ -404,11 +427,11 @@ class MainVM : ViewModel() {
     private var detailsJob: Job? = null
 
     /** Espera (máx. 6 s) a que el vídeo esté sonando, para no quitarle velocidad al arrancar. */
-    private suspend fun waitPlaying() {
+    private suspend fun waitPlaying(id: String? = null) {
         val start = System.currentTimeMillis()
         while (System.currentTimeMillis() - start < 6000) {
             val p = PlayerHolder.current()
-            if (p != null && (p.isPlaying || p.playbackState == androidx.media3.common.Player.STATE_READY)) return
+            if (p != null && (id == null || PlayerHolder.loadedId == id) && (p.isPlaying || p.playbackState == androidx.media3.common.Player.STATE_READY)) return
             kotlinx.coroutines.delay(150)
         }
     }
@@ -416,21 +439,39 @@ class MainVM : ViewModel() {
     private var retriedId: String? = null
 
     // ---------- Reproducción (en el VM: funciona aunque la pantalla esté apagada o estés en un canal)
-    private var listenerAttached = false
+    private companion object { var owner: MainVM? = null }   // la última pantalla abierta: recibe los avisos
+    private var listened: ExoPlayer? = null   // el servicio puede cerrar el reproductor y crear otro
 
     private fun attachListener(p: androidx.media3.exoplayer.ExoPlayer) {
-        if (listenerAttached) return
-        listenerAttached = true
-        p.addListener(object : androidx.media3.common.Player.Listener {
+        if (listened === p) return
+        listened?.removeListener(playerListener)
+        listened = p
+        p.addListener(playerListener)
+    }
+
+    private val playerListener = object : androidx.media3.common.Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 if (shortsOpen || Music.active) return
+                if (state == androidx.media3.common.Player.STATE_READY && Diag.t0 > 0) {
+                    Diag.text = "Último vídeo: ${Diag.links} · imagen a los ${fmtSec(System.currentTimeMillis() - Diag.t0)}"
+                    Diag.log("${current?.id} móvil: imagen a los ${fmtSec(System.currentTimeMillis() - Diag.t0)}")
+                    Diag.t0 = 0; current?.id?.let(Repo::linkWorked)
+                }
                 if (state == androidx.media3.common.Player.STATE_ENDED) onEnded()
                 else if (ended && state != androidx.media3.common.Player.STATE_IDLE) { ended = false; cancelCountdown() }
             }
             override fun onPlayerError(e: androidx.media3.common.PlaybackException) {
-                if (!shortsOpen && !Music.active) recoverPlayback(p.currentPosition)
+                if (!shortsOpen && !Music.active) recoverPlayback(PlayerHolder.current()?.currentPosition ?: 0L)
             }
-        })
+        }
+
+    /** Al cerrar la app del todo: nada debe seguir llamando a esta pantalla. */
+    override fun onCleared() {
+        listened?.removeListener(playerListener); listened = null
+        if (owner !== this) return   // ya se ha abierto otra: los avisos son suyos
+        owner = null
+        Music.onStart = null; Remote.onRemotePlay = null
+        Screen.onEnded = null; Screen.onError = null; Screen.onWebReady = null; Screen.onUnlinked = null
     }
 
     /** Carga un vídeo en el reproductor, en [start] o donde lo dejaste. */
@@ -447,14 +488,15 @@ class MainVM : ViewModel() {
             viewModelScope.launch {
                 fadeVolume(p, 0f, 250); kotlinx.coroutines.delay(260)
                 p.setMediaSource(PlayerCache.source(ctx, v, st, url), pos); p.prepare()
-                p.playWhenReady = !casting
+                p.playWhenReady = !casting && !toScreen()
                 fadeVolume(p, 1f, 900)
             }
         } else {
             p.volume = 1f
             p.setMediaSource(PlayerCache.source(ctx, v, st, url), pos); p.prepare()
-            p.playWhenReady = !casting   // si está en la TV, en el móvil queda en pausa
+            p.playWhenReady = !casting && !toScreen()   // si está en la TV o en la pantalla web, en el móvil queda en pausa
         }
+        if (start == null && toScreen()) Screen.playVideo(v, st, pos)
         PlayerHolder.loadedId = v.id; PlayerHolder.loadedUrl = url
         if (start == null && pos > 0)
             Toast.makeText(ctx, "Continuando desde ${fmtDur(pos / 1000)}", Toast.LENGTH_SHORT).show()
@@ -491,11 +533,12 @@ class MainVM : ViewModel() {
         if (retryId != v.id || now - lastRetry > 600_000) { retryId = v.id; retries = 0 }
         if (retries >= 3) { error = "No se pudo reproducir este vídeo. Vuelve a abrirlo para reintentar"; return }
         retries++; lastRetry = now
+        Diag.log("${v.id} móvil: fallo al reproducir (${PlayerHolder.current()?.playerError?.errorCodeName ?: "?"}), reintento $retries")
         Repo.invalidate(v.id)
         PlayerHolder.loadedId = null
         viewModelScope.launch {
             try {
-                if (streams?.ua != null) Repo.noteDirectFailure()   // enlace directo falló: usar yt-dlp
+                if (retries >= 2) Repo.skipDirectFor(v.id)   // dos fallos seguidos con el enlace directo: este vídeo, con yt-dlp
                 val st = Repo.fastStreams(v)
                 if (current?.id != v.id) return@launch
                 error = null; streams = st
@@ -536,38 +579,19 @@ class MainVM : ViewModel() {
         PlayerHolder.current()?.let { it.seekTo(0); it.play() }
     }
 
-    private var cancelled = false
-
-    fun download(ctx: Context, share: Boolean, video: Video? = current) {
-        val v = video ?: return
-        if (dlId != null) {
-            Toast.makeText(ctx, "Espera a que termine la descarga actual o cancélala", Toast.LENGTH_SHORT).show(); return
-        }
-        dlId = v.id; cancelled = false
-        viewModelScope.launch {
-            dlProgress = 0f
-            try {
-                val f = Repo.download(ctx, v) { p -> if (current?.id == v.id) dlProgress = p.coerceIn(0f, 0.99f) }
-                if (current?.id == v.id) dlProgress = 1f
-                if (share) shareFile(ctx, f, v.title)
-                else Toast.makeText(ctx, "Guardado en Descargas/yotuve", Toast.LENGTH_LONG).show()
-            } catch (e: Exception) {
-                if (current?.id == v.id) dlProgress = null
-                if (cancelled) Toast.makeText(ctx, "Descarga cancelada", Toast.LENGTH_SHORT).show()
-                else Toast.makeText(ctx, "Error al descargar: ${e.message}", Toast.LENGTH_LONG).show()
-            } finally { dlId = null }
-        }
-    }
-
-    /** Para la descarga en curso y borra el fichero a medias. */
-    fun cancelDownload(ctx: Context) {
-        val id = dlId ?: return
-        cancelled = true
-        Repo.cancelDownload(ctx, id)
-    }
-
     // Al final de la clase: así todas las propiedades ya están creadas antes de usarlas
-    init { Music.load(); Music.onStart = { if (current != null) closeVideo() } }
+    init {
+        owner = this
+        Music.load(); Music.onStart = { if (current != null) closeVideo() }
+        Screen.onEnded = { id -> viewModelScope.launch { if (current?.id == id) onEnded() } }
+        Screen.onError = { id -> viewModelScope.launch { if (current?.id == id) screenFail() } }
+        Remote.onRemotePlay = { if (current != null) closeVideo(tellScreen = false) }   // la web ya cambia de vídeo ella sola
+        Screen.onWebReady = { viewModelScope.launch { resendToScreen() } }
+        Screen.onUnlinked = { viewModelScope.launch {
+            if (Music.active) Music.playAt(Music.index)
+            else current?.let { v -> PlayerHolder.current()?.let { p -> if (PlayerHolder.loadedId == v.id) {
+                if (Screen.lastId == v.id && Screen.lastPos > 0) p.seekTo(Screen.lastPos * 1000); p.play() } } } } }
+    }
     init {
         home()
         viewModelScope.launch {
@@ -581,17 +605,6 @@ class MainVM : ViewModel() {
             }
         }
     }
-}
-
-private fun shareFile(ctx: Context, f: File, title: String) {
-    val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
-    val i = Intent(Intent.ACTION_SEND).apply {
-        type = "video/mp4"
-        putExtra(Intent.EXTRA_STREAM, uri)
-        putExtra(Intent.EXTRA_SUBJECT, title)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    ctx.startActivity(Intent.createChooser(i, "Compartir vídeo"))
 }
 
 // ---------------------------------------------------------------- Activity
@@ -623,6 +636,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         Quality.videoEnabled(true)
+        Screen.wakeUp(); if (Screen.on) ScreenService.start(this)
         // Arranca/conecta el servicio de reproducción (sonido con el móvil bloqueado)
         val token = androidx.media3.session.SessionToken(this, android.content.ComponentName(this, PlaybackService::class.java))
         controller = androidx.media3.session.MediaController.Builder(this, token).buildAsync()
@@ -743,6 +757,7 @@ fun AppScreen(vm: MainVM) {
     if (vm.current != null && vm.minimized && !vm.shortsOpen && !vm.pip && !vm.musicOpen) MiniPlayer(vm)
     // Música sonando y estás en otra pantalla: barra abajo
     if (Music.active && !vm.musicOpen && vm.current == null && !vm.shortsOpen && !vm.searching) MusicMiniBar { vm.openMusic() }
+    DownloadHost()
     }
 }
 
@@ -773,6 +788,10 @@ fun MiniPlayer(vm: MainVM) {
 fun TopBar(onSearch: () -> Unit, onHome: () -> Unit, onMusic: () -> Unit = {}) {
     val ctx = LocalContext.current
     var menu by remember { mutableStateOf(false) }
+    var screenDlg by remember { mutableStateOf(false) }
+    if (screenDlg) ScreenDialog { screenDlg = false }
+    var diagDlg by remember { mutableStateOf(false) }
+    if (diagDlg) DiagDialog { diagDlg = false }
     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         // Tocar el logo: inicio. Mantenerlo pulsado: menú (versión y modo música)
         Row(Modifier.pointerInput(Unit) { detectTapGestures(onTap = { onHome() }, onLongPress = { menu = true }) },
@@ -802,6 +821,11 @@ fun TopBar(onSearch: () -> Unit, onHome: () -> Unit, onMusic: () -> Unit = {}) {
                         ctx.startActivity(Intent(Intent.ACTION_VIEW,
                             android.net.Uri.parse("https://github.com/kosecanet/Yotuve/releases/tag/v$vCode")))
                     })
+                DropdownMenuItem(text = { Text(if (Screen.on) "Pantalla vinculada" else "Vincular pantalla (QR)") },
+                    leadingIcon = { Icon(Icons.Default.QrCodeScanner, null) }, onClick = { menu = false; screenDlg = true })
+                DropdownMenuItem(text = { Text("Medir velocidad") }, leadingIcon = { Icon(Icons.Default.Speed, null) },
+                    onClick = { menu = false; diagDlg = true })
+                if (Diag.text.isNotBlank()) DropdownMenuItem(text = { Text(Diag.text, fontSize = 12.sp) }, enabled = false, onClick = {})
                 DropdownMenuItem(text = { Text("Todas las versiones") }, leadingIcon = { Icon(Icons.Default.History, null) },
                     onClick = {
                         menu = false
@@ -999,6 +1023,7 @@ fun PlayerScreen(vm: MainVM, v: Video) {
         )
         if (vm.streams == null && !vm.casting)   // mientras carga: la miniatura en vez de negro
             AsyncImage(v.thumb, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        if (vm.toScreen() && !vm.casting) ScreenOverlay(vm)
         if (vm.casting) Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(Icons.Default.Cast, null, tint = Color.White, modifier = Modifier.size(40.dp))
             Text(vm.castStatus ?: "Conectado a la TV", color = Color.White, fontSize = 14.sp)
@@ -1057,24 +1082,14 @@ fun PlayerScreen(vm: MainVM, v: Video) {
                     Music.add(Track(v.id, v.title, v.channel, v.duration))
                     Toast.makeText(ctx, "Añadida al modo música", Toast.LENGTH_SHORT).show()
                 }
-                Pill(Icons.Default.Download, if (vm.dlProgress == 1f) "Descargado" else "Descargar") { vm.download(ctx, share = false) }
-                Pill(Icons.Default.Share, "Compartir") { vm.download(ctx, share = true) }
+                Pill(Icons.Default.Download, "Descargar") { Downloads.ask = DlAsk(video = v) }
+                Pill(Icons.Default.Share, "Compartir") { Downloads.ask = DlAsk(video = v, share = true) }
                 Pill(Icons.Default.Link, "Enlace") {
                     ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
                         .putExtra(Intent.EXTRA_TEXT, v.url), "Compartir enlace"))
                 }
             }
-            vm.dlProgress?.takeIf { it < 1f }?.let {
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        LinearProgressIndicator(progress = { it }, color = YtRed, modifier = Modifier.fillMaxWidth())
-                        Text("Descargando… ${(it * 100).toInt()} %", color = Sub, fontSize = 12.sp)
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Pill(Icons.Default.Close, "Cancelar") { vm.cancelDownload(ctx) }
-                }
-            }
+            DownloadBar(Modifier.padding(top = 10.dp))
             HorizontalDivider(Modifier.padding(top = 12.dp), color = Color(0xFF272727))
         }
     })

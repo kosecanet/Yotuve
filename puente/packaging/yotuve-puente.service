@@ -1,0 +1,43 @@
+[Unit]
+Description=Puente de yotuve (pantalla web <-> móvil)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/default/yotuve-puente
+ExecStart=/usr/bin/python3 -I /usr/lib/yotuve-puente/puente.py
+DynamicUser=yes
+Restart=on-failure
+RestartSec=5
+# Sin registros: el puente no escribe nada.
+StandardOutput=null
+StandardError=journal
+# Aislamiento.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
+MemoryMax=256M
+TasksMax=800
+
+[Install]
+WantedBy=multi-user.target

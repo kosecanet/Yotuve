@@ -1,17 +1,11 @@
 package com.jose.yotuve
 
-import android.content.ContentValues
-import android.content.Context
-import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -46,9 +40,10 @@ fun fmtAgo(ts: Long?): String? {
     }
 }
 
-/** Streams separados de vídeo y audio (YouTube ya no da >360p progresivo). */
 /** Un formato de vídeo disponible (solo imagen) con su altura en píxeles. */
 data class VFormat(val height: Int, val url: String)
+/** Una pista de sonido: [ext] "m4a" (AAC) o "webm" (Opus). */
+data class AFormat(val ext: String, val kbps: Int, val url: String)
 
 /**
  * Streams separados de vídeo y audio (YouTube ya no da >360p progresivo).
@@ -56,7 +51,8 @@ data class VFormat(val height: Int, val url: String)
  */
 data class Streams(val video: String, val audio: String?, val title: String, val videos: List<VFormat> = emptyList(),
                    val ua: String? = null /* User-Agent con el que se pidieron (enlaces directos) */,
-                   val dash: String? = null /* manifiesto con TODAS las calidades: el reproductor elige y sube solo */) {
+                   val dash: String? = null /* manifiesto con TODAS las calidades: el reproductor elige y sube solo */,
+                   val audios: List<AFormat> = emptyList() /* para descargar eligiendo calidad */) {
     /** El formato más pequeño que cubra [target] píxeles de alto (o el mayor si ninguno llega). */
     fun videoFor(target: Int): String {
         if (videos.isEmpty() || audio == null) return video
@@ -100,22 +96,23 @@ object Repo {
         req.addOption("--add-header", "Accept-Language:$lang-${java.util.Locale.getDefault().country.ifBlank { "ES" }},$lang;q=0.9")
         val pid = id ?: java.util.UUID.randomUUID().toString()
         val timedOut = java.util.concurrent.atomic.AtomicBoolean(false)
+        App.gate.acquire()   // antes de contar el tiempo límite: esperar a una actualización no es culpa de YouTube
         val watchdog = if (timeoutMs > 0) kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
             delay(timeoutMs); timedOut.set(true)
             runCatching { YoutubeDL.getInstance().destroyProcessById(pid) }
         } else null
-        App.gate.acquire()
         val r = try {
             Result.success(YoutubeDL.getInstance().execute(req, pid, cb))
         } catch (e: Exception) {
             val m = e.message ?: ""
-            if ("ZipImportError" in m || "bad local file header" in m || "zipimport" in m) {
+            if ("ZipImportError" in m || "bad local file header" in m || "zipimport" in m ||
+                "can't find '__main__'" in m || "No module named 'yt_dlp'" in m) {
                 // Fichero de yt-dlp dañado: reinstalar el incluido en la app y reintentar
                 val ctx = App.instance
                 File(ctx.noBackupFilesDir, "youtubedl-android/yt-dlp").deleteRecursively()
                 File(ctx.applicationInfo.dataDir, "shared_prefs").listFiles()
                     ?.filter { it.name.contains("youtubedl", true) }?.forEach { it.delete() }
-                YoutubeDL.getInstance().init(ctx)
+                YoutubeDL.getInstance().init_ytdlp(ctx, File(ctx.noBackupFilesDir, "youtubedl-android/yt-dlp"))   // deja el .zip original
                 App.setStatus("yt-dlp reparado")
                 runCatching { YoutubeDL.getInstance().execute(req, pid, cb) }
             } else Result.failure(e)
@@ -311,88 +308,47 @@ object Repo {
         return diversify(rankFresh(interleave(fetch(urls, 20)).filter { it.id != v.id }), max = 3)
     }
 
-    private val STOP = setOf(
-        "para", "como", "este", "esta", "pero", "with", "from", "that", "this", "the", "and", "your", "sobre",
-        "desde", "todo", "todos", "todas", "video", "vídeo", "videos", "vídeos", "oficial", "official", "parte",
-        "capitulo", "capítulo", "episodio", "nuevo", "nueva", "mejor", "mejores", "cuando", "donde", "porque",
-        "aquí", "aqui", "tiene", "hace", "hacer", "full", "completo", "completa", "live", "directo", "shorts",
-        "what", "when", "have", "will", "they", "about", "more", "best", "first", "vs", "sin", "con", "los", "las",
-        "una", "unos", "unas", "del", "que", "por", "más", "mas", "muy", "ver", "the", "you", "how", "why")
-
-    private fun words(title: String): List<String> =
-        title.lowercase().replace(Regex("""#\S+|\[.*?]|\(.*?\)"""), " ")
-            .split(Regex("""[^\p{L}\p{N}]+""")).filter { it.length > 3 && !it.all(Char::isDigit) && it !in STOP }
+    /** Por qué se propone cada vídeo del inicio (id → motivo): la web lo enseña al pasar el ratón. */
+    private val reasons = Lru<String, String>(200)
+    fun reason(id: String): String? = synchronized(reasons) { reasons[id] }
 
     /**
-     * Temas que se repiten en tu historial: parejas de palabras y palabras que aparecen en varios
-     * vídeos distintos (no en uno solo), de más a menos frecuentes.
-     */
-    private fun commonTopics(h: List<Video>, n: Int): List<String> {
-        val uni = HashMap<String, Int>(); val bi = HashMap<String, Int>()
-        for (v in h) {
-            val w = words(v.title)
-            w.toSet().forEach { uni[it] = (uni[it] ?: 0) + 1 }
-            w.zipWithNext { a, b -> "$a $b" }.toSet().forEach { bi[it] = (bi[it] ?: 0) + 1 }
-        }
-        val cands = (bi.filter { it.value >= 2 }.map { it.key to it.value * 1.6 } +
-            uni.filter { it.value >= 2 }.map { it.key to it.value.toDouble() }).sortedByDescending { it.second }
-        val out = ArrayList<String>()
-        for ((t, _) in cands) {
-            if (out.any { o -> t.split(" ").all { it in o.split(" ") } || o.split(" ").all { it in t.split(" ") } }) continue
-            out += t; if (out.size >= n) break
-        }
-        return out
-    }
-
-    /**
-     * Inicio: de tus últimos 50 vídeos se cogen los 5 en los que más minutos has pasado (minutos vistos;
-     * para los antiguos, el punto donde lo dejaste) y de esos 5 salen las 10 propuestas, 2 de cada uno:
-     * lo que YouTube recomienda para cada uno, priorizando lo popular y lo reciente, sin repetir lo visto
-     * y con como mucho 2 vídeos por canal.
+     * Inicio: candidatos a partir de lo que ves de verdad (≥ 30 s) y de lo que has buscado estos días, más lo nuevo
+     * de tus canales. Quién entra y en qué orden lo decide [Recommend].
      */
     suspend fun home(history: List<Video>): List<Video> = kotlinx.coroutines.coroutineScope {
-        if (history.isEmpty())
-            return@coroutineScope diversify(rankFresh(runCatching { Innertube.search("tendencias", params = Innertube.THIS_WEEK) }
+        val h = history.take(50); val now = System.currentTimeMillis()
+        val seen = h.filter { WatchTime.seconds(it.id) >= WatchTime.MIN_SECONDS }.map { v ->
+            Recommend.Seen(v, WatchTime.seconds(v.id), History.watchedAt(v.id)?.let { (now - it) / 86_400_000.0 }) }
+        val searches = Searches.recent(14, 5)
+        if (seen.isEmpty() && searches.isEmpty())
+            return@coroutineScope diversify(rankFresh(runCatching { Innertube.search("tendencias", params = Innertube.THIS_WEEK, track = false) }
                 .getOrDefault(emptyList()).ifEmpty { search("tendencias", 15) }), max = 2).take(10)
-        val h = history.take(50)
-        fun watched(v: Video) = WatchTime.get(v.id).takeIf { it > 0 } ?: (Positions.get(v.id) / 1000).toInt()
-        val top = h.sortedByDescending(::watched).take(5)
-        val seen = h.map { it.id }.toSet()
-        val now = System.currentTimeMillis() / 1000
-        fun score(v: Video, i: Int): Double {
-            val days = v.timestamp?.let { ((now - it) / 86400.0).coerceAtLeast(0.0) } ?: 60.0
-            return kotlin.math.ln((v.views ?: 10_000L).toDouble() + 1) * 0.7 - days / 20.0 - i * 0.25
+        val p = Recommend.profile(seen, searches)
+        suspend fun month(q: String) = runCatching { Innertube.search(q, params = Innertube.THIS_MONTH, track = false) }.getOrDefault(emptyList())
+        val jobs = p.seeds.map { v -> async { Recommend.Source("Porque viste «${v.title}»", v.title,
+                runCatching { Innertube.related(v.id) }.getOrDefault(emptyList())) } } +
+            searches.take(3).map { q -> async { Recommend.Source("Porque buscaste «$q»", q, month(q)) } } +
+            p.seeds.map { it.channel }.filter { it.isNotBlank() }.distinct().take(3).map { c -> async {
+                Recommend.Source("Nuevo de $c", "", month(c).filter { Recommend.channelKey(it.channel) == Recommend.channelKey(c) }.take(4)) } }
+        val ids = h.map { it.id }.toSet()
+        var sources = jobs.map { it.await() }
+        var picks = Recommend.rank(p, sources, ids, now / 1000)
+        if (picks.size < 6 && p.seeds.isNotEmpty()) {   // YouTube no respondió: el mix de cada vídeo con yt-dlp, con el mismo filtro
+            sources = sources + p.seeds.take(3).map { v ->
+                Recommend.Source("Porque viste «${v.title}»", v.title, runCatching { fetch(listOf(mix(v.id)), 12).flatten() }.getOrDefault(emptyList())) }
+            picks = Recommend.rank(p, sources, ids, now / 1000)
         }
-        val lists = top.map { v ->
-            async {
-                runCatching { Innertube.related(v.id) }.getOrDefault(emptyList())
-                    .filter { it.id !in seen && (it.views == null || it.views >= 20_000) && (it.duration ?: 999) > 60 }
-                    .withIndex().sortedByDescending { (i, x) -> score(x, i) }.map { it.value }
-            }
-        }.map { it.await() }
-        // 2 de cada uno de los 5 (por orden de minutos vistos), sin repetir y máx. 2 por canal
-        val out = LinkedHashMap<String, Video>(); val perChannel = HashMap<String, Int>()
-        fun tryAdd(x: Video): Boolean {
-            if (x.id in out) return false
-            val c = x.channel.lowercase()
-            if ((perChannel[c] ?: 0) >= 2) return false
-            out[x.id] = x; perChannel[c] = (perChannel[c] ?: 0) + 1; return true
-        }
-        for (l in lists) { var n = 0; for (x in l) { if (n >= 2) break; if (tryAdd(x)) n++ } }
-        // Si alguno no dio suficientes, se completa con los siguientes de cada lista
-        if (out.size < 10) for (round in 0 until 10) for (l in lists) { l.firstOrNull { it.id !in out && tryAdd(it) }; if (out.size >= 10) break }
-        val feed = out.values.take(10)
-        if (feed.size >= 6) return@coroutineScope feed
-        // Respaldo (si YouTube no respondió): el método anterior con yt-dlp
-        val urls = top.take(3).map { mix(it.id) }
-        diversify(rankFresh(interleave(fetch(urls, 8)).filter { it.id !in seen }), max = 2, min = 10).take(10)
-            .ifEmpty { search("tendencias", 10) }
+        synchronized(reasons) { picks.forEach { reasons[it.video.id] = it.why } }
+        picks.map { it.video }.ifEmpty { search("tendencias", 10) }
     }
 
     /** 10 Shorts relacionados con lo que ves (temas y canales del historial), de hasta 3 minutos. */
     suspend fun shorts(history: List<Video>): List<Video> {
-        val topics = history.take(8).shuffled().take(2).map(::keywords).filter { it.isNotBlank() }
-        val channel = history.map { it.channel }.filter { it.isNotBlank() }.distinct().take(3).shuffled().firstOrNull()
+        val watched = history.filter { WatchTime.seconds(it.id) >= WatchTime.MIN_SECONDS }   // solo lo visto de verdad
+        val topics = (watched.take(8).shuffled().take(2).map(::keywords) + Searches.recent(14, 3).shuffled().take(1))
+            .filter { it.isNotBlank() }
+        val channel = watched.map { it.channel }.filter { it.isNotBlank() }.distinct().take(3).shuffled().firstOrNull()
         val urls = topics.map { "ytsearch8:$it #shorts" } + listOfNotNull(channel?.let { "ytsearch6:$it #shorts" })
         var list = if (urls.isEmpty()) emptyList()
             else diversify(rankFresh(interleave(fetch(urls, 8)).filter { (it.duration ?: 999) <= 180 }), max = 2, min = 10)
@@ -401,7 +357,8 @@ object Repo {
     }
 
     /** Vídeos de una lista de YouTube (hasta 300). */
-    suspend fun playlist(url: String): List<Video> = fetchYtDlp(listOf(url), 300).flatten().distinctBy { it.id }
+    suspend fun playlist(url: String): List<Video> =
+        Safe.playlistUrl(url)?.let { fetchYtDlp(listOf(it), 300).flatten().distinctBy { v -> v.id } } ?: emptyList()
 
     /** Intercala las listas (1º de cada una, 2º de cada una…) como el inicio de YouTube. */
     private fun interleave(lists: List<List<Video>>): List<Video> {
@@ -411,42 +368,101 @@ object Repo {
         return out.values.toList()
     }
 
-    private val infoCache = HashMap<String, Pair<Long, Pair<Streams, Details>>>()
+    private val infoCache = Lru<String, Pair<Long, Pair<Streams, Details>>>(60)
 
     /**
      * Una sola ejecución de yt-dlp da los enlaces para reproducir y la descripción/canal.
      * Se guarda en memoria 3 h (los enlaces de YouTube caducan a las ~6 h): reabrir un vídeo es instantáneo.
      */
-    private val streamsCache = HashMap<String, Pair<Long, Streams>>()
-    @Volatile private var directOffUntil = 0L
+    private val streamsCache = Lru<String, Pair<Long, Streams>>(150)
+    /** Vídeos cuyo enlace directo falló dos veces seguidas al reproducirse: solo para esos se usa yt-dlp. */
+    private val noDirect = HashSet<String>()
+    fun skipDirectFor(id: String) {
+        if (synchronized(noDirect) { noDirect.add(id) } && synchronized(fromDirect) { fromDirect.remove(id) }) Innertube.linkFailed()
+    }
+    /** Vídeos cuyos enlaces en uso vienen de la petición directa. */
+    private val fromDirect = HashSet<String>()
+    /** Ya se está viendo: el enlace era bueno. */
+    fun linkWorked(id: String) { if (synchronized(fromDirect) { id in fromDirect }) Innertube.linkWorked() }
 
-    /** Si un enlace directo falla al reproducirse, durante 1 h se usa yt-dlp. */
-    fun noteDirectFailure() { directOffUntil = System.currentTimeMillis() + 3600_000L }
+    /** Peticiones de enlaces en marcha: si al tocar ya se empezaron a pedir, al abrir se espera a esas mismas. */
+    private val inFlight = HashMap<String, kotlinx.coroutines.Deferred<Streams>>()
 
     /**
      * SOLO los enlaces para reproducir, lo más rápido posible (lo primero que se necesita):
      * 1) petición directa a YouTube por HTTP (cliente android_vr, sin Python): ~0,5 s
      * 2) si falla, yt-dlp en modo rápido; 3) si falla, yt-dlp completo (y otros clientes).
      */
-    suspend fun fastStreams(v: Video, maxHeight: Int = 1080): Streams = withContext(Dispatchers.IO) {
+    suspend fun fastStreams(v: Video, maxHeight: Int = 1080): Streams {
+        val job = synchronized(inFlight) {
+            inFlight[v.id]?.takeIf { it.isActive } ?: App.instance.scope.async { findStreams(v, maxHeight) }.also { inFlight[v.id] = it }
+        }
+        try { return job.await() }
+        finally { if (job.isCompleted) synchronized(inFlight) { if (inFlight[v.id] === job) inFlight.remove(v.id) } }
+    }
+
+    private suspend fun findStreams(v: Video, maxHeight: Int): Streams = withContext(Dispatchers.IO) {
+        val t0 = System.currentTimeMillis()
         synchronized(streamsCache) { streamsCache[v.id] }?.let { (t, st) ->
-            if (System.currentTimeMillis() - t < 3 * 3600_000L) return@withContext st
+            if (System.currentTimeMillis() - t < 3 * 3600_000L) { Diag.links = "enlaces: ya listos"; return@withContext st }
         }
         synchronized(infoCache) { infoCache[v.id] }?.let { (t, r) ->
-            if (System.currentTimeMillis() - t < 3 * 3600_000L) return@withContext r.first
+            if (System.currentTimeMillis() - t < 3 * 3600_000L) { Diag.links = "enlaces: ya listos"; return@withContext r.first }
         }
-        val direct = if (System.currentTimeMillis() > directOffUntil)
-            try { Innertube.streams(v, maxHeight) }
-            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
-        else null
-        val st = direct ?: run {
-            waitReady()
-            (try { extract(v, maxHeight, fast = true) }
-                catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                catch (_: Exception) { null } ?: extract(v, maxHeight, fast = false)).first
+        // El enlace directo tiene 0,9 s de ventaja; si no ha llegado, yt-dlp sale también y se usa el primero que acabe
+        fun since(t: Long) = fmtSec(System.currentTimeMillis() - t)
+        val direct0 = App.instance.scope.async {
+            if (synchronized(noDirect) { v.id in noDirect }) Innertube.Direct(null, "no vale para este vídeo")
+            else try { Innertube.streams(v, maxHeight) } catch (e: Exception) { Innertube.Direct(null, e.javaClass.simpleName) }
         }
+        var d = kotlinx.coroutines.withTimeoutOrNull(900) { direct0.await() }
+        var how = ""
+        val t1 = System.currentTimeMillis()
+        val st: Streams = d?.st ?: run {
+            val refused = d?.refused ?: true
+            val slow = App.instance.scope.async { runCatching { viaYtdlp(v, maxHeight, refused, kids = d?.why?.contains("UNPLAYABLE") == true) } }
+            if (d == null) {
+                val first = kotlinx.coroutines.selects.select<Any> { direct0.onAwait { it }; slow.onAwait { it } }
+                if (first is Innertube.Direct) d = first
+            }
+            d?.st ?: slow.await().getOrElse { e -> if (d == null) d = direct0.await(); d?.st ?: throw e }
+                .also { if (d?.st !== it) how = " → yt-dlp ${if (refused) "completo" else "rápido o completo"} ${since(t1)}" }
+        }
+        val direct = d?.st?.takeIf { it === st }
+        how = if (direct != null) "directo ${d?.client} ${since(t0)}"
+            else "directo " + (d?.let { "falló (${it.why.ifBlank { "?" }})" } ?: "no llegó a tiempo") + how + ", total ${since(t0)}"
         synchronized(streamsCache) { streamsCache[v.id] = System.currentTimeMillis() to st }
+        synchronized(fromDirect) { if (direct != null) fromDirect += v.id else fromDirect -= v.id }
+        Diag.links = "enlaces: $how"; Diag.log("${v.id} enlaces: $how")
         st
+    }
+
+    /** Si YouTube ha rechazado la petición directa, el modo rápido (mismo tipo de cliente) fallaría igual: se salta. */
+    private suspend fun viaYtdlp(v: Video, maxHeight: Int, refused: Boolean, kids: Boolean = false): Streams {
+        waitReady()
+        val fast = if (refused) null else try { extract(v, maxHeight, fast = true) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+        // Infantil: se le dice ya qué cliente vale, en vez de que lo descubra tras fallar con los demás
+        return (fast ?: extract(v, maxHeight, fast = false, clients = if (kids) "ios_producer,visionos" else null)).first
+    }
+
+    /** Para el medidor: yt-dlp completo, sin usar ni guardar nada en memoria. */
+    suspend fun measureYtdlp(v: Video): Streams { waitReady(); return extract(v, 1080, fast = false).first }
+
+    /** ¿Wifi (o una red sin límite de datos)? */
+    fun unmetered() = runCatching {
+        !App.instance.getSystemService(android.net.ConnectivityManager::class.java).isActiveNetworkMetered
+    }.getOrDefault(false)
+
+    /** Precarga solo los enlaces (una petición pequeña por HTTP); nunca lanza yt-dlp ni descarga vídeo. */
+    suspend fun prefetchLinks(v: Video) = withContext(Dispatchers.IO) {
+        if (synchronized(streamsCache) { streamsCache[v.id] } != null) return@withContext
+        if (synchronized(noDirect) { v.id in noDirect } || Innertube.directResting) return@withContext
+        if (synchronized(inFlight) { inFlight[v.id]?.isActive == true }) return@withContext
+        val st = runCatching { Innertube.streams(v, 1080).st }.getOrNull() ?: return@withContext
+        synchronized(streamsCache) { streamsCache[v.id] = System.currentTimeMillis() to st }
+        synchronized(fromDirect) { fromDirect += v.id }
+        Http.preconnect(st.video)
     }
 
     /** Datos del vídeo con yt-dlp (solo si la petición directa de datos falla). */
@@ -504,16 +520,17 @@ object Repo {
         )
     }
 
-    private suspend fun extract(v: Video, maxHeight: Int, fast: Boolean): Pair<Streams, Details> {
+    private suspend fun extract(v: Video, maxHeight: Int, fast: Boolean, fmt: String? = null, clients: String? = null): Pair<Streams, Details> {
         val req = YoutubeDLRequest(v.url).apply {
             addOption("-J")
             // H.264 (avc1) primero: todos los móviles lo decodifican por hardware. AV1/VP9 en muchos
             // móviles se decodifican por software y gastan muchísima más batería.
-            addOption("-f", "bv*[height<=$maxHeight][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=$maxHeight][ext=mp4]+ba[ext=m4a]/b[height<=$maxHeight]/b")
+            addOption("-f", fmt ?: ("bv*[height<=$maxHeight][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=$maxHeight][ext=mp4]+ba[ext=m4a]/" +
+                "bv*[height<=$maxHeight][vcodec^=avc1]+ba/b[height<=$maxHeight]/b"))
             addOption("--no-playlist")
         }
         val yt = if (fast) "player_client=android_vr;player_skip=webpage,configs;skip=translated_subs,hls,dash"
-            else "skip=translated_subs"
+            else (clients?.let { "player_client=$it;" } ?: "") + "skip=translated_subs,hls,dash"   // solo usamos los enlaces https: sin descargar los manifiestos HLS/DASH
         val j = JSONObject(exec(req, yt = yt, timeoutMs = if (fast) 25_000 else 45_000).out)
         val rf = j.optJSONArray("requested_formats")
         // Todas las calidades H.264 de solo vídeo (144p…1080p) para adaptar la calidad al tamaño
@@ -524,13 +541,57 @@ object Repo {
             .groupBy { it.optInt("height") }
             .map { (h, l) -> VFormat(h, l.maxBy { it.optDouble("tbr", 0.0) }.getString("url")) }
             .sortedBy { it.height }
+        // Pistas de sonido en el idioma original y sin el volumen comprimido
+        val sound = (0 until (all?.length() ?: 0)).map { all!!.getJSONObject(it) }
+            .filter { it.optString("vcodec") == "none" && it.optString("protocol").startsWith("http") && it.has("url") && "drc" !in it.optString("format_id") }
+        val lang = sound.maxOfOrNull { it.optInt("language_preference", -1) }
+        val audios = sound.filter { it.optInt("language_preference", -1) == lang }.mapNotNull {
+            val c = it.optString("acodec")
+            val ext = if (c.startsWith("mp4a")) "m4a" else if (c.startsWith("opus")) "webm" else return@mapNotNull null
+            AFormat(ext, it.optDouble("abr", 0.0).toInt(), it.getString("url"))
+        }
         val st = if (rf != null && rf.length() > 0)
-            Streams(rf.getJSONObject(0).getString("url"), rf.optJSONObject(1)?.optString("url"), v.title, videos)
-        else Streams(j.getString("url"), null, v.title)
+            Streams(rf.getJSONObject(0).getString("url"), rf.optJSONObject(1)?.optString("url"), v.title, videos, audios = audios)
+        else Streams(j.getString("url"), null, v.title, audios = audios)
         return st to detailsFrom(j, v, emptyList())
     }
 
+    /**
+     * Solo el audio, para reintentar una canción que falló: extracción completa con yt-dlp pidiendo audio
+     * (m4a, o el que haya) por HTTPS, sin depender del enlace directo ni del que estuviera guardado.
+     */
+    suspend fun audioStreams(v: Video): Streams = withContext(Dispatchers.IO) {
+        invalidate(v.id); skipDirectFor(v.id)
+        waitReady()
+        val st = extract(v, 720, fast = false, fmt = "ba[ext=m4a][protocol^=http]/ba[protocol^=http]/b[protocol^=http]/ba/b").first
+        synchronized(streamsCache) { streamsCache[v.id] = System.currentTimeMillis() to st }
+        st
+    }
+
     /** Olvida los enlaces guardados de un vídeo (caducados o que han dado error). */
+    /**
+     * Enlaces nuevos para la pantalla web cuando YouTube le ha rechazado los anteriores. Primero, los mismos pedidos
+     * de cero; si también fallan, un solo fichero con imagen y sonido pedido como navegador (menos calidad, pero el
+     * que menos pegas pone).
+     */
+    suspend fun webStreams(v: Video, attempt: Int): Streams = withContext(Dispatchers.IO) {
+        Diag.log("${v.id} la web no pudo con el enlace: intento $attempt con yt-dlp")
+        invalidate(v.id); skipDirectFor(v.id)
+        waitReady()
+        val st = if (attempt <= 1) extract(v, 1080, fast = false).first
+            else extract(v, 720, fast = false, fmt = "b[ext=mp4][protocol^=http]/b[protocol^=http]", clients = "web_embedded,tv,web_safari,mweb").first
+        synchronized(streamsCache) { streamsCache[v.id] = System.currentTimeMillis() to st }
+        st
+    }
+
+    /** Los enlaces de YouTube van atados a la conexión con la que se pidieron: al cambiar de red ya no sirven. */
+    fun forgetLinks() {
+        synchronized(infoCache) { infoCache.clear() }
+        synchronized(streamsCache) { streamsCache.clear() }
+        Innertube.networkChanged()
+        App.instance.scope.launch { delay(1500); YtVisit.get() }   // la visita nueva, ya lista para el próximo vídeo
+    }
+
     fun invalidate(id: String) {
         synchronized(infoCache) { infoCache.remove(id) }
         synchronized(streamsCache) { streamsCache.remove(id) }
@@ -551,63 +612,31 @@ object Repo {
         exec(req).out.lines().first { it.startsWith("http") }
     }
 
+    /** Para descargar: enlaces directos pedidos de nuevo, sin usar los guardados. null si YouTube no los da. */
+    suspend fun directAgain(v: Video): Streams? = withContext(Dispatchers.IO) { Innertube.streams(v, 1080).st }
+
+    /** Para descargar, si los directos no valen: extracción completa con yt-dlp (con sus reintentos). */
+    suspend fun fullStreams(v: Video): Streams = withContext(Dispatchers.IO) { waitReady(); extract(v, 1080, fast = false).first }
+
     /**
-     * Descarga con yt-dlp + ffmpeg (mezcla vídeo+audio en mp4).
-     * Devuelve el fichero local (carpeta privada de la app, compartible con FileProvider)
-     * y además lo copia a Descargas/MiTube para que se vea en la galería/archivos.
+     * yt-dlp bajando un fichero. Puede durar muchos minutos, así que no lleva tiempo límite ni retiene el permiso
+     * de [App.gate]: si lo hiciera, una actualización de yt-dlp dejaría esperando a los vídeos. A cambio, mientras
+     * [Downloads.fetching] está activo no se actualiza.
      */
-    suspend fun download(ctx: Context, v: Video, onProgress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
+    suspend fun fetchFile(req: YoutubeDLRequest, pid: String, onLine: (String) -> Unit) = withContext(Dispatchers.IO) {
         waitReady()
-        val dir = File(ctx.getExternalFilesDir(Environment.DIRECTORY_MOVIES), "").apply { mkdirs() }
-        existing(ctx, v)?.let { return@withContext it }
-        val req = YoutubeDLRequest(v.url).apply {
-            addOption("-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/bv*[height<=1080]+ba/b")
-            addOption("--merge-output-format", "mp4")
-            addOption("--no-playlist")
-            addOption("--restrict-filenames")
-            addOption("-o", "${dir.absolutePath}/%(title).80s [${v.id}].%(ext)s")
-        }
-        exec(req, v.id, cb = { p: Float, _: Long, _: String -> onProgress(p / 100f) })
-        val f = existing(ctx, v) ?: error("No se encontró el fichero descargado")
-        publishToDownloads(ctx, f)
-        f
-    }
-
-    /** Mata el proceso de yt-dlp de esa descarga y borra los ficheros a medias. */
-    fun cancelDownload(ctx: Context, id: String) {
-        runCatching { YoutubeDL.getInstance().destroyProcessById(id) }
-        ctx.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
-            ?.listFiles { f -> f.name.contains("[$id]") && f.extension != "mp4" }
-            ?.forEach { it.delete() }
-        // Por si ffmpeg ya había creado el mp4 incompleto
-        ctx.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
-            ?.listFiles { f -> f.name.contains("[$id]") }?.forEach { it.delete() }
-    }
-
-    fun existing(ctx: Context, v: Video): File? =
-        ctx.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
-            ?.listFiles { f -> f.name.endsWith("[${v.id}].mp4") }
-            ?.firstOrNull()
-
-    private fun publishToDownloads(ctx: Context, f: File) {
-        try {
-            if (Build.VERSION.SDK_INT >= 29) {
-                val cv = ContentValues().apply {
-                    put(MediaStore.Downloads.DISPLAY_NAME, f.name)
-                    put(MediaStore.Downloads.MIME_TYPE, "video/mp4")
-                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/yotuve")
-                }
-                val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv) ?: return
-                ctx.contentResolver.openOutputStream(uri)?.use { out -> f.inputStream().use { it.copyTo(out) } }
-            } else {
-                @Suppress("DEPRECATION")
-                val d = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "yotuve")
-                d.mkdirs(); f.copyTo(File(d, f.name), overwrite = true)
-            }
-        } catch (_: Exception) { }
+        req.addOption("--cache-dir", File(App.instance.cacheDir, "yt-dlp").absolutePath)
+        req.addOption("--no-warnings"); req.addOption("--socket-timeout", "20")
+        App.gate.acquire(); Downloads.fetching = true; App.gate.release()
+        val cb: (Float, Long, String) -> Unit = { _, _, line -> onLine(line) }
+        try { YoutubeDL.getInstance().execute(req, pid, cb) }
+        catch (e: Exception) { throw Exception(friendly(e.message ?: "descarga interrumpida"), e) }
+        finally { Downloads.fetching = false }
     }
 
     /** Extrae el id de un enlace compartido (youtu.be, watch?v=, shorts/). */
     fun idFromLink(text: String): String? =
         Regex("""(?:v=|youtu\.be/|shorts/|embed/)([\w-]{11})""").find(text)?.groupValues?.get(1)
 }
+
+fun fmtSec(ms: Long) = "%.1f s".format(ms / 1000.0)
