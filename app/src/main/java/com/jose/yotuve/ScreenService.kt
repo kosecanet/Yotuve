@@ -53,7 +53,7 @@ class ScreenService : Service() {
             .createNotificationChannel(NotificationChannel(CHANNEL, "Pantalla web vinculada", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val unlink = PendingIntent.getService(this, 2, Intent(this, ScreenService::class.java).setAction(UNLINK), PendingIntent.FLAG_IMMUTABLE)
-        NotificationCompat.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.stat_sys_upload_done)
+        NotificationCompat.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_mark)
             .setContentTitle("Pantalla web vinculada").setContentText("yotuve atiende a la pantalla aunque bloquees el móvil")
             .setContentIntent(open).setOngoing(true).setShowWhen(false).addAction(0, "Desvincular", unlink).build()
     }

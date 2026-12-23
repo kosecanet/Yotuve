@@ -51,8 +51,8 @@ button:focus-visible,.btn:focus-visible,#nav a:focus-visible{border-radius:99px}
   background:radial-gradient(70vmax 50vmax at 78% -10%,#ff233824,transparent 70%),var(--bg)}
 .brand{display:flex;align-items:center;gap:.5em;font-size:1.5em;font-weight:800;letter-spacing:-.035em}
 a.brand{color:#fff}
-.logo{display:inline-grid;place-items:center;width:1.5em;height:1.06em;background:linear-gradient(135deg,#ff4b4b,#f5001d);border-radius:.34em}
-.logo svg{width:.72em;height:.72em;fill:#fff}
+.logo{display:inline-grid;place-items:center;width:1.34em;height:1.34em;background:linear-gradient(135deg,#ff8a4c 6%,#f7333f 55%,#d8103f 94%);border-radius:50%}
+.logo svg{width:1.08em;height:1.08em;fill:#fff}
 .pair-body{flex:1;display:flex;align-items:center;justify-content:center;gap:clamp(28px,6vmin,80px);flex-wrap:wrap;padding:24px 0}
 .qr-card{background:#fff;padding:clamp(14px,2.4vmin,28px);border-radius:28px;line-height:0;box-shadow:0 30px 80px #0009}
 #qr{width:min(42vmin,74vw);height:min(42vmin,74vw);image-rendering:pixelated}

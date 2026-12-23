@@ -56,5 +56,5 @@ el APK se genera igualmente sin él.
   - `Innertube.kt` → búsqueda directa en YouTube (rápida y con fecha de subida).
   - `PlayerCache.kt` / `PlaybackService.kt` / `Quality.kt` → reproductor, caché, segundo plano y calidad.
   - `Shorts.kt`, `Social.kt`, `Cast.kt`, `Updater.kt`, `History.kt` → Shorts, comentarios/canal, TV, actualizaciones, historial.
-- `app/src/main/res/` → icono (círculo coral con «play»).
+- `app/src/main/res/` → icono (barras de ecualizador en forma de «play», sobre degradado coral).
 - `.github/workflows/build.yml` → compilación y publicación.

@@ -796,9 +796,9 @@ fun TopBar(onSearch: () -> Unit, onHome: () -> Unit, onMusic: () -> Unit = {}) {
         // Tocar el logo: inicio. Mantenerlo pulsado: menú (versión y modo música)
         Row(Modifier.pointerInput(Unit) { detectTapGestures(onTap = { onHome() }, onLongPress = { menu = true }) },
             verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(26.dp).clip(CircleShape).background(Color(0xFFF2383A)),
+        Box(Modifier.size(28.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFFFF8A4C), Color(0xFFF7333F), Color(0xFFD8103F)))),
             contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(18.dp))
+            Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_mark), null, tint = Color.White, modifier = Modifier.size(18.dp))
         }
         Spacer(Modifier.width(6.dp))
         Text("yotuve", fontWeight = FontWeight.Bold, fontSize = 20.sp, letterSpacing = (-1).sp)

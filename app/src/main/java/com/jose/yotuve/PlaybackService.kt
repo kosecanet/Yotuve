@@ -157,6 +157,7 @@ class PlaybackService : MediaLibraryService() {
         val open = PendingIntent.getActivity(this, 0,
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        setMediaNotificationProvider(androidx.media3.session.DefaultMediaNotificationProvider.Builder(this).build().apply { setSmallIcon(R.drawable.ic_mark) })
         val player = CarPlayer(PlayerHolder.get(this))
         session = MediaLibrarySession.Builder(this, player, AutoLibrary.callback)
             .setSessionActivity(open).setCustomLayout(AutoLibrary.layout()).build()

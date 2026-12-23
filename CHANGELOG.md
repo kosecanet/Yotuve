@@ -2,6 +2,11 @@
 
 La sección de arriba es la de la próxima versión: se usa como notas al publicar.
 
+## 23/12/2026 · Icono nuevo
+
+- Las barras de un ecualizador forman el triángulo de «play»: vídeo y música. Llena el círculo, así que se ve mejor en pequeño.
+- También en la cabecera de la app, en las notificaciones y en la web.
+
 ## 23/12/2026 · «Ambiente» con las secciones de YouTube Music
 
 - «Ambiente» y DJ Opus usan primero las listas que YouTube Music tiene ordenadas por ambientes y géneros (fiesta, relax,
