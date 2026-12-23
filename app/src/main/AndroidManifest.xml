@@ -13,9 +13,13 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
 
-    <!-- Para saber si el móvil está conectado a Android Auto -->
     <queries>
+        <!-- Para saber si el móvil está conectado a Android Auto -->
         <provider android:authorities="androidx.car.app.connection" />
+        <!-- La voz de DJ Opus -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
     </queries>
 
     <application

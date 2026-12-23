@@ -144,7 +144,9 @@
     } else if (d.t === 'play') {
       if (!linked) { linked = true; set('yv_linked', '1'); home(); }
       setOnline(true); start(d);
-    } else if (d.t === 'cmd') { command(d); }
+    } else if (d.t === 'cmd') { command(d);
+    } else if (d.t === 'say') { freeTalk(d.say);
+    } else if (d.t === 'mix') { mixNow(d); }
   }
   function unlinkLocal() {
     stopPlayback(true); linked = false; set('yv_linked', '0'); ID = newId(); set('yv_id', ID); drawQr(); connect(); home();
@@ -166,7 +168,10 @@
   if (byes.length) flushByes();
 
   // ---------- Reproducción
-  const vid = $('vid'), aud = $('aud'), player = $('player');
+  const vid = $('vid'), player = $('player');
+  // Dos reproductores de sonido: DJ Opus termina una canción en uno mientras la siguiente ya suena en el otro
+  let aud = $('aud'); const auds = [aud, aud.cloneNode(false)]; auds[1].removeAttribute('id'); aud.after(auds[1]);
+  const other = () => (aud === auds[0] ? auds[1] : auds[0]);
   let sep = false, lastSt = 0, hideT = 0, syncT = 0, lock = null;
   const isMusic = () => !!(YV.cur && YV.cur.mode === 'music');
   const master = () => isMusic() ? aud : vid;
@@ -250,7 +255,7 @@
 
   function stopPlayback(silent) {
     if (!silent && YV.cur) report('st');
-    clearInterval(syncT); want = false; aud.playbackRate = 1; $('spin').classList.add('hidden');
+    djReset(); clearInterval(syncT); want = false; aud.playbackRate = 1; $('spin').classList.add('hidden');
     [vid, aud].forEach((e) => { try { e.pause(); } catch (x) {} e.removeAttribute('src'); try { e.load(); } catch (x) {} });
     const had = YV.cur; YV.cur = null;
     if (lock) { lock.release().catch(() => {}); lock = null; }   // sin nada sonando, la pantalla puede apagarse
@@ -283,7 +288,7 @@
   }
 
   vid.addEventListener('waiting', () => { if (sep) sync(); else $('spin').classList.remove('hidden'); });
-  aud.addEventListener('waiting', sync); vid.addEventListener('canplay', sync); aud.addEventListener('canplay', sync);
+  vid.addEventListener('canplay', sync); auds.forEach((a) => { a.addEventListener('waiting', sync); a.addEventListener('canplay', sync); });
   YV.loads = [];
   // Medidor: cuánto ha tardado el último vídeo en verse (sale en Ajustes)
   vid.addEventListener('playing', () => {
@@ -297,14 +302,14 @@
   });
   vid.addEventListener('playing', () => { $('spin').classList.add('hidden'); $('msg').classList.add('hidden'); });
   vid.addEventListener('pause', () => { if (YV.cur && !sep) report('st'); });
-  aud.addEventListener('pause', () => { if (isMusic()) report('st'); });
+  auds.forEach((a) => a.addEventListener('pause', () => { if (a === aud && isMusic()) report('st'); }));
   function onEnd() { const c = YV.cur; if (c) { ended(c, false); emit('ended', c); } }
   vid.addEventListener('ended', () => { if (YV.cur && !isMusic()) onEnd(); });
-  aud.addEventListener('ended', () => { if (isMusic()) onEnd(); });
+  auds.forEach((a) => a.addEventListener('ended', () => { if (a !== aud || !isMusic()) return; if (mix && !mix.swapped) swap(); else onEnd(); }));
   // YouTube rechaza a veces un enlace: se piden otros al móvil (dos veces, de dos maneras) antes de rendirse
   const tries = {};
   function onErr(e) {
-    const c = YV.cur, el = e.target; if (!c || c.failed || !el.getAttribute('src')) return;
+    const c = YV.cur, el = e.target; if (el !== vid && el !== aud) { if (nx) nx = null; return; } if (!c || c.failed || !el.getAttribute('src')) return;
     c.failed = true;   // imagen y sonido fallan a la vez: se atiende una sola vez
     const pos = Math.max(vid.currentTime || 0, startAt), why = detail(el, c);
     if (isMusic()) { ended(c, true, why); emit('error', c); return; }
@@ -335,7 +340,7 @@
     if (!acks) { old(); return; }
     YV.rpc('ended', { id: c.id, err: !!err }, 120000).catch((e) => { if (/desconocido/.test(e.message)) old(); });
   }
-  vid.addEventListener('error', onErr); aud.addEventListener('error', onErr);
+  vid.addEventListener('error', onErr); auds.forEach((a) => a.addEventListener('error', onErr));
 
   // ---------- Mandos
   function command(d) {
@@ -361,13 +366,99 @@
   // Volumen de esta pantalla (se recuerda). El oído no es lineal: al cuadrado, la mitad del mando suena a la mitad.
   let vol = parseFloat(get('yvp_vol')); if (!(vol >= 0 && vol <= 1)) vol = 1;
   let muted = get('yvp_mute') === '1';
-  function applyVol() { vid.volume = aud.volume = vol * vol; vid.muted = aud.muted = muted; emit('vol', { v: muted ? 0 : vol }); }
+  let gain = 1, gainOut = 0;   // los mueve DJ Opus: el de la que suena y el de la que se va
+  function levels() { aud.volume = Math.max(0, Math.min(1, vol * vol * gain)); other().volume = Math.max(0, Math.min(1, vol * vol * gainOut)); }
+  function applyVol() { vid.volume = vol * vol; levels(); vid.muted = muted; auds.forEach((a) => { a.muted = muted; }); emit('vol', { v: muted ? 0 : vol }); }
   YV.setVol = (v) => { vol = Math.max(0, Math.min(1, v)); muted = false; set('yvp_vol', String(vol)); set('yvp_mute', '0'); applyVol(); };
   YV.mute = () => { muted = !muted; if (!muted && vol < 0.05) { vol = 0.5; set('yvp_vol', '0.5'); } set('yvp_mute', muted ? '1' : '0'); applyVol(); };
   YV.vol = () => (muted ? 0 : vol);
   // En iPhone y iPad el volumen solo se cambia con los botones: ahí no se enseña el mando
   YV.canVol = (() => { const a = document.createElement('audio'); a.volume = 0.5; return a.volume === 0.5; })();
   applyVol();
+
+  // ---------- DJ Opus: cruza las canciones y habla con la voz del navegador. Lo que dice lo escribe el móvil
+  const DUCK = 0.24, dj = YV.dj = { on: false };
+  let nx = null, asked = null, mix = null, talk = null, djT = Date.now();
+  const synth = window.speechSynthesis || null; if (synth) { try { synth.getVoices(); } catch (e) {} }   // algunas se cargan tarde
+  const estimate = (t) => t.length / 14.5 + 0.4;
+  function esVoice() {
+    let l = []; try { l = synth ? synth.getVoices().filter((v) => /^es/i.test(v.lang)) : []; } catch (e) {}
+    const p = (v) => (/^es[-_]ES/i.test(v.lang) ? 4 : 0) + (/natural|neural|online|premium|enhanced/i.test(v.name) ? 3 : 0) + (/google/i.test(v.name) ? 1 : 0);
+    return l.sort((a, b) => p(b) - p(a))[0] || null;
+  }
+  /** Dice un texto. Sin voz en español, solo lo enseña. «voz»: se está oyendo, hay que bajar la música. */
+  function speak(text) {
+    const v = esVoice(), k = { voz: !!v, on: true, end: 0 };
+    const stop = () => { if (!k.on) return; k.on = false; k.voz = false; clearTimeout(k.end); if (talk === k) { talk = null; emit('say', ''); } };
+    k.stop = () => { if (v) try { synth.cancel(); } catch (e) {} stop(); };
+    k.end = setTimeout(stop, estimate(text) * (v ? 2200 : 1000) + 1500);   // por si el navegador no avisa de que ha acabado
+    if (v) {
+      try { synth.cancel(); synth.resume(); } catch (e) {}
+      // Por frases: hay navegadores que cortan los textos largos a los 15 segundos
+      const parts = text.match(/[^.!?]+[.!?]*\s*/g) || [text];
+      parts.forEach((p, i) => { const u = new SpeechSynthesisUtterance(p); u.voice = v; u.lang = v.lang; u.rate = 1.04; u.volume = muted ? 0 : Math.min(1, 0.35 + vol * 0.65);
+        if (i === parts.length - 1) u.onend = stop; u.onerror = (e) => { if (e.error !== 'interrupted') stop(); }; synth.speak(u); });
+    }
+    if (talk) talk.stop(); talk = k; emit('say', text); return k;
+  }
+  /** El saludo: por encima de lo que suene. */
+  function freeTalk(text) { if (typeof text === 'string' && text) speak(text.slice(0, 600)); }
+  function djReset() {
+    if (mix) { if (talk) talk.stop(); mix = null; }
+    nx = null; asked = null; gain = 1; gainOut = 0;
+    const o = other(); if (o.getAttribute('src')) { try { o.pause(); } catch (e) {} o.removeAttribute('src'); try { o.load(); } catch (e) {} }
+    levels();
+  }
+  function prime(d, cur) { nx = d; nx.cur = cur; const o = other(); o.src = d.a; o.preload = 'auto'; try { o.load(); } catch (e) {} }
+  function begin() {
+    const t = nx.say && esVoice() ? estimate(nx.say) : 0;
+    mix = { d: nx, say: nx.say, over: t ? 0.5 + Math.max(1.2, Math.min(9, t - 5.5)) : 0, len: t ? 4.5 : 6.5, t: 0, swapped: false, from: 1 }; nx = null;
+  }
+  function mixNow(d) {
+    if (!d.a || !d.id) return;
+    if (!isMusic() || !YV.canVol || aud.paused) { start(Object.assign({}, d, { t: 'play', mode: 'music', pos: 0 })); if (d.say) speak(d.say); YV.rpc('dj.went', { id: d.id, n: d.n }, 20000).catch(() => {}); return; }
+    if (mix) djReset(); dj.on = true; prime(d, YV.cur); const mine = nx, t0 = Date.now();
+    const go = () => { if (nx !== mine || mix) return; if (other().readyState >= 2 || Date.now() - t0 > 5000) begin(); else setTimeout(go, 150); }; go();
+  }
+  /** La siguiente pasa a ser «la que suena»; la anterior sigue en el otro reproductor, bajando. */
+  function swap() {
+    const d = mix.d, old = aud; mix.swapped = true; mix.t = 0; mix.from = gain; gainOut = gain; gain = 0;
+    aud = other(); try { aud.currentTime = 0; } catch (e) {} levels(); aud.play().catch(() => { if (aud.error) return; needTap(); });
+    if (old.ended) gainOut = 0;
+    startAt = 0; asked = null; YV.cur = { t: 'play', mode: 'music', id: d.id, title: d.title, ch: d.ch, a: d.a, thumb: d.thumb, pos: 0 };
+    YV.rpc('dj.went', { id: d.id, n: d.n }, 60000).catch(() => {});
+    emit('play', YV.cur); tick();
+  }
+  setInterval(() => {
+    const now = Date.now(), dt = Math.min(0.5, (now - djT) / 1000); djT = now;
+    const c = YV.cur, o = other();
+    if (!c || !isMusic()) return;
+    if (mix) {
+      if (aud.paused && !aud.ended && aud.readyState >= 3) {   // en pausa: todo espera
+        if (mix.swapped && !o.paused) o.pause(); if (talk && talk.voz && !mix.held) { mix.held = true; try { synth.pause(); } catch (e) {} } return;
+      }
+      if (mix.held) { mix.held = false; try { synth.resume(); } catch (e) {} }
+      mix.t += dt; const voz = !!(talk && talk.voz);
+      if (!mix.swapped) {
+        if (mix.over) { gain = Math.max(DUCK * 1.3, gain - dt / 0.5 * 0.7); if (mix.t >= 0.5 && !mix.spoke) { mix.spoke = true; speak(mix.say); } }
+        if (mix.t >= mix.over) swap();
+      } else {
+        const x = mix.t / mix.len;
+        if (o.getAttribute('src')) { if (x >= 1 || o.ended) { o.pause(); o.removeAttribute('src'); o.load(); gainOut = 0; } else { if (o.paused) o.play().catch(() => {}); gainOut = mix.from * Math.cos(x * Math.PI / 2); } }
+        if (voz) { mix.spoke = true; gain = Math.min(DUCK, gain + dt / 1.5 * DUCK); }
+        else gain = mix.spoke ? Math.min(1, gain + dt / 1.7) : x >= 1 ? 1 : Math.sin(x * Math.PI / 2);
+        if (x >= 1 && gain >= 1 && !voz) { mix = null; gainOut = 0; }
+      }
+      levels(); return;
+    }
+    // Saludo sobre la música, y vuelta al volumen normal
+    const to = talk && talk.voz ? DUCK : 1; if (gain !== to) { gain = to < gain ? Math.max(to, gain - dt * 1.6) : Math.min(to, gain + dt / 1.6); levels(); }
+    if (!dj.on || !YV.canVol || c.failed || aud.paused || !(aud.duration > 40)) return;
+    const left = aud.duration - aud.currentTime;
+    if (left < 30 && asked !== c && !nx) { asked = c;
+      YV.rpc('dj.next', { id: c.id }, 12000).then((d) => { if (d && d.a && d.id && YV.cur === c && dj.on && !mix) prime(d, c); }).catch(() => {}); }
+    if (nx && nx.cur === c) { const t = nx.say && esVoice() ? estimate(nx.say) : 0, lead = (t ? 4.5 + 0.5 + Math.max(1.2, Math.min(9, t - 5.5)) : 6.5) + 0.4; if (left <= lead && o.readyState >= 2) begin(); }
+  }, 50);
 
   YV.toggle = () => { setPlay(sep ? !want : master().paused); tick(); };
   YV.seekTo = (s) => {

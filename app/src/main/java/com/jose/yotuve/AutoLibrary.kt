@@ -121,13 +121,11 @@ object AutoLibrary {
         return r
     }
 
-    /** Canciones de un ambiente, con las mismas búsquedas que usa el «Ambiente» de la app. */
-    private suspend fun mood(name: String): List<Track> = moodSongs[name] ?: coroutineScope {
+    /** Canciones de un ambiente, de las mismas listas que usa el «Ambiente» de la app. */
+    private suspend fun mood(name: String): List<Track> = moodSongs[name] ?: run {
         val no = disliked()
-        val lists = Music.Vibe.parse(name).queries.take(3).map { q -> async { runCatching { Innertube.musicSearch(q) }.getOrDefault(emptyList()) } }.map { it.await() }
-        val out = ArrayList<Track>()
-        for (i in 0 until (lists.maxOfOrNull { it.size } ?: 0)) lists.forEach { l -> l.getOrNull(i)?.let { out += toTrack(it.video) } }
-        remember(out.filter { it.id !in no && (it.duration == null || it.duration in 60..600) }.distinctBy { it.id }.take(40)).also { if (it.isNotEmpty()) moodSongs[name] = it }
+        remember(VibePool.get(name).sortedByDescending { VibePlan.score(it, VibePlan.Taste()) }.map { it.song }.filter { it.id !in no }.take(60).shuffled().take(40)
+            .map { Track(it.id, it.title, it.artist, it.duration) }).also { if (it.isNotEmpty()) moodSongs[name] = it }
     }
 
     private suspend fun children(id: String): List<MediaItem> = when {
@@ -200,6 +198,7 @@ object AutoLibrary {
     private val DISLIKE = SessionCommand("yotuve.dislike", Bundle.EMPTY)
     private val SHUFFLE = SessionCommand("yotuve.shuffle", Bundle.EMPTY)
     private val REPEAT = SessionCommand("yotuve.repeat", Bundle.EMPTY)
+    private val DJ = SessionCommand("yotuve.dj", Bundle.EMPTY)
     private var lastKey = ""
     var session: MediaLibrarySession? = null
 
@@ -212,6 +211,7 @@ object AutoLibrary {
         return ImmutableList.of(
             b("No me gusta", DISLIKE, if (r == -1) CommandButton.ICON_THUMB_DOWN_FILLED else CommandButton.ICON_THUMB_DOWN_UNFILLED, if (r == -1) R.drawable.ic_thumb_down_on else R.drawable.ic_thumb_down),
             b("Me gusta", LIKE, if (r == 1) CommandButton.ICON_THUMB_UP_FILLED else CommandButton.ICON_THUMB_UP_UNFILLED, if (r == 1) R.drawable.ic_thumb_up_on else R.drawable.ic_thumb_up),
+            b(if (Dj.on) "Quitar DJ Opus" else "DJ Opus", DJ, CommandButton.ICON_UNDEFINED, if (Dj.on) R.drawable.ic_car_dj_on else R.drawable.ic_car_dj),
             b(if (Music.shuffle) "Aleatorio: sí" else "Aleatorio: no", SHUFFLE, if (Music.shuffle) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF),
             b(listOf("No repetir", "Repetir la lista", "Repetir esta")[Music.repeat], REPEAT,
                 listOf(CommandButton.ICON_REPEAT_OFF, CommandButton.ICON_REPEAT_ALL, CommandButton.ICON_REPEAT_ONE)[Music.repeat]))
@@ -219,7 +219,7 @@ object AutoLibrary {
 
     /** Actualiza los botones del coche si ha cambiado algo (canción, valoración, aleatorio…). */
     fun refreshLayout() {
-        val key = "${Music.active}|${CarLink.on}|${Music.current?.id}|${Music.ratingOf(Music.current)}|${Music.shuffle}|${Music.repeat}|${Music.queue.isEmpty()}"
+        val key = "${Music.active}|${CarLink.on}|${Music.current?.id}|${Music.ratingOf(Music.current)}|${Music.shuffle}|${Music.repeat}|${Dj.on}|${Music.queue.isEmpty()}"
         if (key == lastKey) return
         lastKey = key
         session?.setCustomLayout(layout())
@@ -252,7 +252,7 @@ object AutoLibrary {
             ensureLoaded()
             if (controller.packageName == CarLink.AUTO) CarLink.check()
             val cmds = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
-                .add(LIKE).add(DISLIKE).add(SHUFFLE).add(REPEAT).build()
+                .add(LIKE).add(DISLIKE).add(SHUFFLE).add(REPEAT).add(DJ).build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(cmds).setCustomLayout(layout()).build()
         }
@@ -264,6 +264,7 @@ object AutoLibrary {
                 "yotuve.dislike" -> Music.dislike()
                 "yotuve.shuffle" -> Music.toggleShuffle()
                 "yotuve.repeat" -> Music.cycleRepeat()
+                "yotuve.dj" -> Dj.toggle()
             }
             refreshLayout()
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))

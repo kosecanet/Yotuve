@@ -2,6 +2,21 @@
 
 La sección de arriba es la de la próxima versión: se usa como notas al publicar.
 
+## 23/12/2026 · DJ Opus, y «Ambiente» acierta más
+
+**DJ Opus** (botón nuevo en Música; también en la web y en el coche)
+- Cruza las canciones: la que acaba va bajando mientras la siguiente ya suena.
+- A veces presenta la canción o cuenta un dato, con la voz del móvil y la música más baja mientras habla. Los datos salen
+  de Wikipedia, y solo si el artículo es de esa canción o de ese artista; si no hay nada, no se inventa.
+- En sus ajustes se elige cuánto habla (nada, poco, normal o en cada canción) y con qué voz.
+- Con un ambiente puesto, elige él las canciones, y tu lista espera a que lo quites. Sin ambiente, mezcla tu lista.
+
+**Ambiente**
+- Antes buscaba la frase entre títulos de canciones: «para correr» traía canciones que se titulan así. Ahora busca listas
+  de reproducción de ese ambiente y elige las canciones que están en varias.
+- Las décadas ya no se comprueban con la fecha de subida a YouTube, que descartaba canciones de la época.
+- Varía más de artista, no repite otra versión de la misma canción y evita lo que ha sonado estos días.
+
 ## 23/12/2026 · Descargas eligiendo calidad, y Android Auto para tocar
 
 **Descargas, en la app y en la web**

@@ -83,6 +83,7 @@ object Remote {
         Music.queue.take(300).forEach { t -> t.id?.let { id -> Music.ratings[id]?.r?.let { v -> if (v != 0) r.put(id, v) } } }
         return JSONObject().put("q", q).put("i", Music.index).put("on", Music.active).put("sh", Music.shuffle)
             .put("rp", Music.repeat).put("vibe", Music.vibe).put("r", r).put("st", Music.status ?: "")
+            .put("dj", JSONObject().put("on", Dj.on).put("lv", Dj.level))
     }
 
     private suspend fun main(f: () -> Unit) = withContext(Dispatchers.Main) { f() }
@@ -178,6 +179,9 @@ object Remote {
         "music.remove" -> { main { Music.remove(a.getInt("i")) }; musicState() }
         "music.vibe" -> { main { Music.updateVibe(a.optString("v").take(200)) }; musicState() }
         "lyrics" -> Lyrics.find(track(a), a.optDouble("d", 0.0).takeIf { it > 0 })
+        "dj" -> { main { if (a.has("lv")) Dj.changeLevel(a.getInt("lv")); if (a.has("on")) Dj.set(a.getBoolean("on")) }; delay(150); musicState() }
+        "dj.next" -> { val id = a.optString("id"); var o = JSONObject(); main { o = Music.webNext(id) }; o }
+        "dj.went" -> { val id = a.optString("id"); main { Music.webWent(id, a.optInt("n", -1)) }; musicState() }
         "music.clear" -> { main { Music.clear() }; musicState() }
 
         // ----- Descargas: en el móvil o, pasando por el puente, en el ordenador donde está la web

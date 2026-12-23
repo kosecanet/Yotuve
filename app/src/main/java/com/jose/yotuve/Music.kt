@@ -16,6 +16,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -34,7 +35,7 @@ data class Track(
 data class Rating(val id: String, val r: Int, val title: String, val artist: String)
 
 /** Estado que pinta la pantalla y del que también se avisa al coche y a la notificación, que no ven Compose. */
-private class Shared<T>(v: T) : kotlin.properties.ReadWriteProperty<Any?, T> {
+internal class Shared<T>(v: T) : kotlin.properties.ReadWriteProperty<Any?, T> {
     private var s by mutableStateOf(v)
     override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>) = s
     override fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: T) { if (s != value) { s = value; Music.touched() } }
@@ -43,7 +44,8 @@ private class Shared<T>(v: T) : kotlin.properties.ReadWriteProperty<Any?, T> {
 /**
  * Modo música: solo sonido, con una lista (cola) que se puede importar de Spotify o YouTube, ampliar y reordenar.
  * Usa el mismo reproductor que los vídeos (así sigue sonando con la pantalla bloqueada y con controles en la
- * notificación). Entre canciones hace fundido: la que acaba baja el volumen y la siguiente entra subiéndolo.
+ * notificación). Entre canciones hace fundido: la que acaba baja el volumen y la siguiente entra subiéndolo; con
+ * DJ Opus se cruzan de verdad (ver [Dj]).
  */
 @OptIn(UnstableApi::class)
 object Music {
@@ -133,12 +135,22 @@ object Music {
         val keep = queue.withIndex().filter { (i, t) -> !(t.auto && i > index) }.map { it.value }
         if (keep.size != queue.size) { queue = keep; preloaded = null }
         save()
-        if (active) ensureNext()
+        if (vibe.isNotBlank()) scope.launch {
+            val asked = vibe
+            if (VibePool.get(asked).isEmpty() && vibe == asked) { status = "No encuentro listas de «$asked»: sigo con canciones parecidas a las tuyas"; Screen.musicChanged() }
+        }
+        if (Dj.on && active && vibe.isNotBlank()) djNow(hello = false) else if (active) { ensureNext(); preloadNext() }
     }
 
     // ---------- Editar la lista
     fun add(t: Track) { queue = queue + t; if (index < 0) index = 0; save() }
     fun addAll(list: List<Track>) { queue = queue + list; if (index < 0 && queue.isNotEmpty()) index = 0; save() }
+    /** Justo detrás de la que suena. */
+    private fun insertNext(t: Track) {
+        queue = queue.toMutableList().also { it.add((index + 1).coerceIn(0, it.size), t) }
+        if (index < 0) index = 0
+        preloaded = null; save()
+    }
     fun clear() { stop(); queue = emptyList(); index = -1; preloaded = null; heard.clear(); save() }
     fun remove(i: Int) {
         if (i !in queue.indices) return
@@ -185,11 +197,12 @@ object Music {
     /** Solo el audio de la canción (menos datos y batería que el vídeo). */
     private suspend fun source(i: Int, retry: Boolean = false): androidx.media3.exoplayer.source.MediaSource? {
         val t = resolve(i) ?: return null
+        fun keep(make: () -> androidx.media3.exoplayer.source.MediaSource) = make().also { makers[t.id!!] = make }
         val meta = MediaMetadata.Builder().setTitle(t.title).setArtist(t.artist)
             .setArtworkUri(t.thumb?.let { android.net.Uri.parse(it) }).build()
         // Descargada: suena desde el móvil, sin gastar datos ni esperar (la web no puede leerla: a ella, el enlace)
         if (!retry && !Screen.on) Downloads.localAudio(t.id)?.let { uri ->
-            return PlayerCache.localSource(App.instance, uri, MediaItem.Builder().setUri(uri).setMediaId("music-${t.id}").setMediaMetadata(meta).build())
+            return keep { PlayerCache.localSource(App.instance, uri, MediaItem.Builder().setUri(uri).setMediaId("music-${t.id}").setMediaMetadata(meta).build()) }
         }
         val v = Video(t.id!!, t.title, t.artist, t.duration, null, t.thumb ?: "")
         val st = (if (retry) runCatching { Repo.audioStreams(v) } else runCatching { Repo.fastStreams(v) })
@@ -197,14 +210,17 @@ object Music {
             .getOrNull() ?: return null
         val url = st.audio ?: st.video
         urls[t.id!!] = url
-        return PlayerCache.audioSource(App.instance, "music-${t.id}", url, st.ua,
-            MediaItem.Builder().setUri(url).setMediaId("music-${t.id}").setMediaMetadata(meta))
+        return keep { PlayerCache.audioSource(App.instance, "music-${t.id}", url, st.ua,
+            MediaItem.Builder().setUri(url).setMediaId("music-${t.id}").setMediaMetadata(meta)) }
     }
 
     /** Motivo del último fallo al obtener el audio, para mostrarlo al saltar una canción. */
     private var lastFail: String? = null
     /** Canciones que ya se han reintentado una vez con otro método (para no entrar en bucle). */
     private val retried = HashSet<String>()
+
+    /** Cómo volver a abrir una canción ya preparada: el DJ la termina con otro reproductor mientras entra la siguiente. */
+    private val makers = Lru<String, () -> androidx.media3.exoplayer.source.MediaSource>(12)
 
     /** Enlace de audio de cada canción preparada (para mandarlo a la pantalla web vinculada). */
     private val urls = Lru<String, String>(100)
@@ -215,6 +231,7 @@ object Music {
 
     private fun nextIndex(from: Int = index): Int? {
         if (queue.isEmpty()) return null
+        if (djVibe()) queue.getOrNull(from + 1)?.let { if (it.auto && heardKey(it) !in heard && ratingOf(it) != -1) return from + 1 }
         val ok = queue.indices.filter { ratingOf(queue[it]) != -1 }
         if (shuffle && ok.size > 1) {
             var left = ok.filter { it != from && heardKey(queue[it]) !in heard }
@@ -234,6 +251,13 @@ object Music {
      * y da prioridad a artistas que te gustan.
      */
     private fun ensureNext() {
+        if (djVibe()) {
+            // Con ambiente, el DJ pone lo suyo justo detrás de la que suena; tu lista espera a que se quite
+            if (autoBusy || queue.getOrNull(index + 1)?.let { it.auto && heardKey(it) !in heard } == true) return
+            autoBusy = true
+            scope.launch { try { val v = vibe; pickSafe()?.let { if (active && djVibe() && v == vibe) { insertNext(it); preloadNext() } } } finally { autoBusy = false } }
+            return
+        }
         if (repeat != 0 || nextIndex() != null || autoBusy) return
         autoBusy = true
         scope.launch {
@@ -242,75 +266,8 @@ object Music {
     }
 
     /**
-     * Ambiente: entiende décadas ("años 80", "80s", "ochenta", "1985") y estados de ánimo/géneros en español
-     * (con sus equivalentes en inglés, que es como suelen estar las etiquetas de YouTube).
-     */
-    object Vibe {
-        data class Parsed(val words: Set<String>, val years: IntRange?, val queries: List<String>)
-        private val SYN = mapOf(
-            "alegre" to listOf("happy", "upbeat", "feel good", "alegre", "feliz"), "feliz" to listOf("happy", "feel good"),
-            "triste" to listOf("sad", "melancholic", "triste"), "tranquilo" to listOf("chill", "relax", "calm", "acoustic"),
-            "relajado" to listOf("chill", "relax", "calm"), "relax" to listOf("chill", "relax", "calm"),
-            "fiesta" to listOf("party", "dance", "fiesta"), "bailar" to listOf("dance", "party", "baile"),
-            "correr" to listOf("workout", "running", "energy", "upbeat"), "gimnasio" to listOf("workout", "gym", "energy"),
-            "romantico" to listOf("love", "romantic", "romántico"), "romántico" to listOf("love", "romantic"),
-            "rock" to listOf("rock"), "pop" to listOf("pop"), "metal" to listOf("metal"), "reggaeton" to listOf("reggaeton"),
-            "electronica" to listOf("electronic", "edm", "house"), "electrónica" to listOf("electronic", "edm", "house"),
-            "clasica" to listOf("classical"), "clásica" to listOf("classical"), "jazz" to listOf("jazz"),
-            "español" to listOf("español", "spanish"), "espanol" to listOf("español", "spanish"),
-            "infantil" to listOf("kids", "children", "infantil"), "navidad" to listOf("christmas", "navidad"))
-        private val DEC = mapOf("sesenta" to 1960, "setenta" to 1970, "ochenta" to 1980, "noventa" to 1990)
-
-        fun parse(text: String): Parsed {
-            val t = text.lowercase().trim()
-            if (t.isBlank()) return Parsed(emptySet(), null, emptyList())
-            var start: Int? = null
-            Regex("""\b(19\d\d|20[0-2]\d)\b""").find(t)?.let { val y = it.value.toInt(); start = y - y % 10 }
-            Regex("""(?:años|anos|decada|década)?\s*'?(\d0)\s*'?s?\b""").find(t)?.groupValues?.get(1)?.toIntOrNull()?.let {
-                if (start == null && it in listOf(50, 60, 70, 80, 90)) start = 1900 + it
-                else if (start == null && it in listOf(0, 10, 20)) start = 2000 + it
-            }
-            DEC.entries.firstOrNull { it.key in t }?.let { start = start ?: it.value }
-            if ("dos mil" in t || "2000s" in t) start = start ?: 2000
-            val words = t.split(Regex("""[^\p{L}\p{N}]+""")).filter { it.length > 2 && it != "años" && it != "anos" }
-            val expanded = words.flatMap { w -> SYN[w] ?: listOf(w) }.toSet()
-            val years = start?.let { it..(it + 9) }
-            val queries = buildList {
-                add(text)
-                years?.let { add("${it.first % 100}s hits"); add("éxitos años ${it.first % 100}") }
-                words.firstOrNull { it in SYN }?.let { w -> SYN[w]?.firstOrNull()?.let { add("$it music") } }
-            }.distinct()
-            return Parsed(expanded, years, queries)
-        }
-
-        /** Puntos por encajar: año, etiquetas/género, descripción y, lo último, el título. */
-        fun match(p: Parsed, m: Innertube.Meta?, v: Video): Double {
-            var sc = 0.0
-            if (p.years != null) {
-                val y = m?.year
-                sc += when { y == null -> 0.0; y in p.years -> 4.0; else -> -2.5 }
-            }
-            if (p.words.isNotEmpty()) {
-                val tags = (m?.tags ?: emptyList()).joinToString(" ").lowercase() + " " + (m?.category ?: "").lowercase()
-                val desc = (m?.description ?: "").lowercase()
-                val title = (v.title + " " + v.channel).lowercase()
-                for (w in p.words) {
-                    if (w in tags) sc += 2.0
-                    if (w in desc) sc += 1.5
-                    if (w in title) sc += 0.5
-                }
-            }
-            return sc
-        }
-    }
-
-    /** Versiones que no queremos en la radio: directos, conciertos, karaoke, versiones aceleradas… */
-    private val BAD = Regex("""\b(live|en vivo|en directo|directo|concierto|concert|tour|festival|session|sesi[oó]n|""" +
-        """karaoke|cover|reacci[oó]n|reaction|tutorial|8d|slowed|reverb|sped ?up|nightcore|instrumental|""" +
-        """full album|álbum completo|album completo|mix \d{4}|1 hora|1 hour|loop)\b""", RegexOption.IGNORE_CASE)
-
-    /**
      * Elige la siguiente canción "como un DJ":
+     * - con ambiente: de las canciones que están en listas de reproducción de ese ambiente (ver [VibePlan])
      * - parecida en estilo: sale de las recomendaciones de YouTube para la canción actual y para las que te gustan
      * - variando: penaliza el mismo artista que las últimas canciones (no tiene por qué ser del mismo autor)
      * - popular: puntúa por visualizaciones (lo que más gusta suele ser lo más visto)
@@ -319,15 +276,42 @@ object Music {
      * - nunca repite ni añade nada que no te guste
      */
     private suspend fun pickSafe(): Track? =
-        try { pickRelated() ?: sameArtist() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { runCatching { sameArtist() }.getOrNull() }
+        try { pickVibe() ?: pickRelated() ?: sameArtist() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { runCatching { sameArtist() }.getOrNull() }
 
     /** Último recurso, para no quedarse en silencio: otra canción del mismo artista. */
     private suspend fun sameArtist(): Track? {
         val t = current ?: return null
         val used = queue.mapNotNull { it.id }.toSet() + ratings.values.filter { it.r == -1 }.map { it.id }
         val v = Innertube.musicSearch(t.artist.ifBlank { t.title }).map { it.video }
-            .firstOrNull { it.id !in used && (it.duration == null || it.duration in 90..480) && !BAD.containsMatchIn(it.title) } ?: return null
+            .firstOrNull { it.id !in used && (it.duration == null || it.duration in 90..480) && !VibePool.BAD.containsMatchIn(it.title) } ?: return null
         return Track(v.id, cleanTitle(v.title), v.channel, v.duration, auto = true)
+    }
+
+    private suspend fun pickVibe(text: String = vibe): Track? {
+        if (text.isBlank()) return null
+        val pool = VibePool.get(text).ifEmpty { return null }
+        val near = current?.id?.let { id -> runCatching { Innertube.musicRadio(id) }.getOrDefault(emptyList()).map { VibePlan.songKey(it.video.title, it.video.channel) } }
+        val liked = ratings.values.filter { it.r == 1 }; val bad = ratings.values.filter { it.r == -1 }
+        val s = VibePlan.pick(pool, VibePlan.Taste(
+            liked = liked.map { VibePlan.songKey(it.title, it.artist) }.toSet(), likedArtists = liked.map { VibePlan.artistKey(it.artist) }.toSet(),
+            badArtists = bad.map { VibePlan.artistKey(it.artist) }.toSet(), used = usedKeys() + bad.map { VibePlan.songKey(it.title, it.artist) },
+            lastArtists = queue.take(index + 1).takeLast(6).map { VibePlan.artistKey(it.artist) }, recent = history.keys.toSet(), near = near ?: emptyList())) ?: return null
+        return Track(s.id, cleanTitle(s.title), s.artist, s.duration, auto = true)
+    }
+    /** Lo que ya está en la lista, aunque sea otra subida o edición de la misma canción. */
+    private fun usedKeys() = (queue.map { VibePlan.songKey(it.title, it.artist) } + heard.map { VibePlan.songKey(it.substringBeforeLast('|'), it.substringAfterLast('|')) }).toSet()
+
+    /** Lo que ha sonado estos tres días: al elegir canciones solas, eso tiene menos papeletas. */
+    private val history: LinkedHashMap<String, Long> by lazy {
+        LinkedHashMap<String, Long>().also { m -> runCatching { val o = JSONObject(prefs().getString("sonadas", "{}") ?: "{}")
+            o.keys().asSequence().map { it to o.getLong(it) }.filter { System.currentTimeMillis() - it.second < 3 * 864e5 }.sortedBy { it.second }.forEach { m[it.first] = it.second } } }
+    }
+    private var remembered = ""
+    private fun remember(t: Track) {
+        val k = VibePlan.songKey(t.title, t.artist); if (k == remembered) return
+        remembered = k; history.remove(k); history[k] = System.currentTimeMillis()
+        while (history.size > 200) history.remove(history.keys.first())
+        prefs().edit().putString("sonadas", JSONObject(history as Map<*, *>).toString()).apply()
     }
 
     private suspend fun pickRelated(): Track? {
@@ -344,38 +328,20 @@ object Music {
                 runCatching { Innertube.musicRadio(id) }.getOrDefault(emptyList()).mapIndexed { i, s -> Triple(s, si, i) }
             } }.flatMap { it.await() }
         }
-        // Ambiente: canciones que encajan con la frase (sola, por década y junto al artista actual)
-        val v = Vibe.parse(vibe)
-        val vibeSongs = if (vibe.isBlank()) emptyList() else kotlinx.coroutines.coroutineScope {
-            (v.queries + listOfNotNull(current?.artist?.takeIf { it.isNotBlank() }?.let { "$it $vibe" },
-                liked.randomOrNull()?.artist?.let { "$it $vibe" }))
-                .map { q -> async { runCatching { Innertube.musicSearch(q) }.getOrDefault(emptyList()) } }
-                .flatMap { it.await() }.mapIndexed { i, s -> Triple(s, 9, i) }   // 9 = viene del ambiente
-        }
+        val have = usedKeys()
         // Solo canciones: estudio (ATV) o videoclip oficial (OMV); nada subido por usuarios, podcasts ni directos
-        val cands = (radio + vibeSongs).filter { (s, _, _) ->
-            val x = s.video
-            s.type in setOf("ATV", "OMV") && x.id !in used && (x.duration == null || x.duration in 90..480) &&
-                !BAD.containsMatchIn(x.title)
-        }.distinctBy { it.first.video.id }
+        val cands = radio.filter { (s, _, _) -> VibePool.ok(s) && s.video.id !in used && VibePlan.songKey(s.video.title, s.video.channel) !in have }.distinctBy { it.first.video.id }
         if (cands.isEmpty()) return pickRelatedYoutube(used, recentArtists, likedArtists, badArtists)
         fun score(c: Triple<Innertube.Song, Int, Int>): Double {
             val (s, si, i) = c
             val a = artistKey(s.video.channel)
             var sc = if (s.type == "ATV") 2.0 else 1.0                       // grabación de estudio primero
-            if (vibe.isNotBlank() && si == 9) sc += 1.5 - i * 0.03           // sale de buscar el ambiente
+            if (VibePlan.songKey(s.video.title, s.video.channel) in history) sc -= 1.5   // sonó hace poco
             if (a in likedArtists) sc += 1.0
             if (a in badArtists) sc -= 6.0
             sc -= recentArtists.count { it == a } * 3.5                       // variar de artista, como un DJ
-            if (si != 9) sc -= i * 0.12 + si * 0.4                            // la radio ya viene por parecido
+            sc -= i * 0.12 + si * 0.4                                         // la radio ya viene por parecido
             return sc + Math.random() * 1.2
-        }
-        // Con ambiente: de las 15 mejores, se miran etiquetas, género, descripción y año (antes que el título)
-        if (vibe.isNotBlank()) {
-            val top = cands.sortedByDescending(::score).take(15)
-            val metas = kotlinx.coroutines.coroutineScope { top.map { c -> async { Innertube.meta(c.first.video.id) } }.map { it.await() } }
-            val best = top.zip(metas).maxBy { (c, m) -> score(c) + Vibe.match(v, m, c.first.video) }.first.first.video
-            return Track(best.id, cleanTitle(best.title), best.channel, best.duration, auto = true)
         }
         val best = cands.maxBy(::score).first.video
         return Track(best.id, cleanTitle(best.title), best.channel, best.duration, auto = true)
@@ -385,7 +351,7 @@ object Music {
     private suspend fun pickRelatedYoutube(used: Set<String>, recent: List<String>, liked: Set<String>, bad: Set<String>): Track? {
         val id = current?.id ?: return null
         val c = runCatching { Innertube.related(id) }.getOrDefault(emptyList())
-            .filter { it.id !in used && (it.duration == null || it.duration in 90..480) && !BAD.containsMatchIn(it.title) &&
+            .filter { it.id !in used && (it.duration == null || it.duration in 90..480) && !VibePool.BAD.containsMatchIn(it.title) &&
                 (it.views ?: 0) >= 100_000 }
         val best = c.maxByOrNull { v ->
             val a = artistKey(v.channel)
@@ -406,6 +372,7 @@ object Music {
     /** Empieza a sonar la canción [i] (con fundido de entrada). */
     fun playAt(i: Int) {
         if (i !in queue.indices) return
+        mixJob?.cancel(); if (active) Dj.hush()
         if (!active) heard.clear()
         heard += heardKey(queue[i])
         index = i; save()
@@ -435,6 +402,7 @@ object Music {
     }
 
     private suspend fun startSource(p: ExoPlayer, src: androidx.media3.exoplayer.source.MediaSource, i: Int) {
+        mixJob?.cancel(); Dj.done(null)
         // Pantalla web vinculada: la canción suena allí y el móvil solo hace de mando
         val tr = queue.getOrNull(i); val u = tr?.id?.let { urls[it] }
         if (Screen.on && tr != null && u != null) {
@@ -452,8 +420,95 @@ object Music {
         p.volume = 0f
         p.setMediaSource(src); p.prepare(); p.play()
         fadingOut = false
-        fade(p, 1f, 1200)
+        fade(p, Dj.ceiling, 1200)
         startWatcher(); ensureNext(); preloadNext()
+    }
+
+    // ---------- DJ Opus (ver [Dj])
+    private var mixJob: Job? = null
+    /** Con el DJ y un ambiente puesto, las canciones las elige él. */
+    private fun djVibe() = Dj.on && vibe.isNotBlank() && repeat != 2
+
+    /** Volumen de la música mientras el DJ habla por encima. */
+    fun volume(to: Float, ms: Long) { if (active && !Screen.on && mixJob?.isActive != true) scope.launch { fade(player(), to, ms) } }
+
+    fun djBegin() {
+        if (repeat == 2) changeRepeat(0)
+        if (active) { if (vibe.isNotBlank()) djNow(hello = true) else { Dj.announce(null); preloaded?.let { (n, _) -> Dj.prepare(current, queue[n]) } ?: preloadNext() }; return }
+        scope.launch {
+            status = "DJ Opus está preparando la sesión…"; loading = true
+            val i = if (vibe.isBlank() && queue.isNotEmpty()) index.coerceAtLeast(0)
+                else (pickSafe() ?: pickVibe("éxitos"))?.let { insertNext(it); if (queue.size == 1) 0 else index + 1 } ?: index.takeIf { it >= 0 }
+            loading = false; status = null
+            if (active || !Dj.on) return@launch
+            if (i == null) { status = "No he podido preparar la sesión: comprueba la conexión"; Dj.set(false); return@launch }
+            playAt(i); Dj.announce(queue.getOrNull(i))
+        }
+    }
+    fun djEnd() { mixJob?.cancel(); if (active && !Screen.on) { scope.launch { fade(player(), 1f, 600) }; startWatcher() }; preloaded = null; if (active) { ensureNext(); preloadNext() } }
+    /** Ha cambiado cuánto habla: se vuelve a pensar el próximo paso. */
+    fun replan() { if (Dj.on && active) { Dj.done(null); preloaded?.let { (n, _) -> queue.getOrNull(n)?.let { Dj.prepare(current, it) } } } }
+
+    /** Pasa ya a la primera canción del ambiente, presentándola, sin esperar a que acabe la que suena. */
+    private fun djNow(hello: Boolean) {
+        mixJob?.cancel(); val v = vibe
+        mixJob = scope.launch {
+            fun still() = active && Dj.on && vibe == v
+            status = "DJ Opus busca ${DjTalk.vibe(v) ?: "canciones"}…"; Screen.musicChanged()
+            fun got() = queue.getOrNull(index + 1)?.let { it.auto && heardKey(it) !in heard } == true
+            var w = 0; var tries = 0
+            while (still() && !got() && w < 25_000) { if (!autoBusy) { if (tries++ == 3) break; ensureNext() }; delay(150); w += 150 }
+            val n = nextIndex(); val from = current
+            if (!still() || n == null || !got()) { status = null; if (still()) { if (hello) Dj.announce(null); preloadNext() }; return@launch }
+            val to = queue[n]; val plan = if (hello) Dj.helloPlan(to) else Dj.vibePlan(to)
+            w = 0; while (still() && preloaded?.first != n && w < 15_000) { if (w % 3000 == 0) preloadNext(); delay(150); w += 150 }
+            status = null
+            if (!still() || current !== from) return@launch
+            val src = preloaded?.takeIf { it.first == n }?.second ?: run { playAt(n); return@launch }
+            if (Screen.on) { webMix(n, plan.text)?.let { Screen.mix(it.put("now", true)) }; return@launch }
+            val p = player(); if (!p.isPlaying) { playAt(n); return@launch }
+            cross(p, n, src, plan, p.currentPosition + Dj.over(plan) + 1500)
+        }
+    }
+
+    /** Cruza la que suena con la número [n] cuando llegue a la posición [at], y vuelve a vigilar el final. */
+    private suspend fun cross(p: ExoPlayer, n: Int, src: androidx.media3.exoplayer.source.MediaSource, plan: Dj.Plan?, at: Long) {
+        val to = queue.getOrNull(n) ?: return; val from = index; var swapped = false
+        watcher?.cancel(); fadeJob?.cancel()
+        val out = current?.id?.let { makers[it] }?.invoke()
+        val end = p.duration
+        val done = try {
+            Dj.mix(p, out, plan, if (end > 0) minOf(at, end - 1500) else at,
+                valid = { active && Dj.on && !Screen.on && if (swapped) current == to else index == from && queue.getOrNull(n) === to && preloaded?.second === src }) {
+                swapped = true; fadeJob?.cancel()
+                heard += heardKey(to); index = n; preloaded = null; status = null; save(); Dj.done(plan)
+                PlayerHolder.loadedId = "music"; PlayerHolder.loadedUrl = null
+                p.repeatMode = Player.REPEAT_MODE_OFF; p.volume = 0f
+                p.setMediaSource(src); p.prepare(); p.play(); fadingOut = false
+                ensureNext(); preloadNext()
+            }; true
+        } catch (_: kotlinx.coroutines.CancellationException) { kotlin.coroutines.coroutineContext.ensureActive(); false }
+        if (active && !Screen.on) { if (!done && !swapped) { fade(p, 1f, 500) } else if (p.volume < 1f) fade(p, 1f, 800); startWatcher() }
+    }
+
+    /** Lo que necesita la web para hacer ella la mezcla con la canción [n]. */
+    private fun webMix(n: Int, say: String?): JSONObject? {
+        val t = queue.getOrNull(n) ?: return null; val u = t.id?.let { urls[it] } ?: return null
+        return JSONObject().put("id", t.id).put("title", t.title).put("ch", t.artist).put("thumb", t.thumb ?: "").put("a", u).put("n", n).put("say", say ?: "")
+    }
+    /** La web pregunta, poco antes del final, qué viene. Vacío si aún no está preparado: entonces, el cambio normal. */
+    fun webNext(id: String): JSONObject {
+        val n = preloaded?.first
+        if (!Dj.on || !active || !Screen.on || repeat == 2 || current?.id != id || n == null) return JSONObject()
+        return webMix(n, queue.getOrNull(n)?.let { Dj.planFor(it)?.text }) ?: JSONObject()
+    }
+    /** La web ya ha pasado a esa canción. */
+    fun webWent(id: String, n: Int) {
+        if (!active || !Screen.on || current?.id == id) return
+        val i = if (queue.getOrNull(n)?.id == id) n else queue.indexOfFirst { it.id == id }.takeIf { it >= 0 } ?: return
+        val plan = Dj.planFor(queue[i]); played()
+        heard += heardKey(queue[i]); index = i; preloaded = null; status = null; save(); Screen.went(queue[i]); Dj.done(plan)
+        ensureNext(); preloadNext()
     }
 
     /** Prepara la siguiente canción mientras suena la actual: el cambio es inmediato. */
@@ -463,7 +518,7 @@ object Music {
         val t = queue[n]
         scope.launch { source(n)?.let {
             val now = queue.getOrNull(n)   // la lista ha podido cambiar mientras tanto
-            if (now != null && now.title == t.title && now.artist == t.artist && (shuffle || nextIndex() == n)) preloaded = n to it
+            if (now != null && now.title == t.title && now.artist == t.artist && (shuffle || nextIndex() == n)) { preloaded = n to it; Dj.prepare(current, now) }
         } }
     }
 
@@ -527,7 +582,7 @@ object Music {
 
     private var failsInRow = 0
     /** Una canción ha sonado bien: se olvidan los fallos anteriores. */
-    fun played() { failsInRow = 0; current?.id?.let { retried.remove(it) } }
+    fun played() { failsInRow = 0; current?.let { remember(it); it.id?.let { id -> retried.remove(id) } } }
 
     /** La canción actual falló: a la siguiente. Tras 4 fallos seguidos (sin conexión, YouTube caído…) se para. */
     fun skipFailed() {
@@ -559,7 +614,7 @@ object Music {
     /** Sale del modo música (por ejemplo, al abrir un vídeo). */
     fun stop() {
         if (!active) return
-        active = false; watcher?.cancel()
+        active = false; watcher?.cancel(); mixJob?.cancel(); Dj.hush()
         if (Screen.on) Screen.cmd("stop")
         val p = player(); p.stop(); p.clearMediaItems(); p.volume = 1f
         p.repeatMode = Player.REPEAT_MODE_OFF
@@ -600,7 +655,16 @@ object Music {
                 val p = player()
                 val dur = p.duration; val pos = p.currentPosition
                 if (pos > 15_000) { played(); current?.id?.let { retried.remove(it) } }   // suena bien: si vuelve a fallar otro día, se reintenta
-                if (repeat != 2 && dur > 0 && p.isPlaying && !fadingOut && dur - pos in 1..FADE_MS) {
+                // El DJ necesita unos segundos de margen: preparar el relevo y, si toca, hablar sobre el final
+                val next = preloaded
+                if (Dj.on && repeat != 2 && dur > 40_000 && p.isPlaying && next != null && !loading) {
+                    val plan = queue.getOrNull(next.first)?.let { Dj.planFor(it) }
+                    val at = dur - Dj.tailMs(plan) - 400
+                    if (pos >= at - Dj.over(plan) - 6_000) {
+                        mixJob?.cancel(); mixJob = scope.launch { cross(p, next.first, next.second, plan, at) }
+                        return@launch
+                    }
+                } else if (repeat != 2 && dur > 0 && p.isPlaying && !fadingOut && dur - pos in 1..FADE_MS) {
                     fadingOut = true; fade(p, 0f, dur - pos)
                 }
                 delay(250)

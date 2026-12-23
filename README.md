@@ -21,6 +21,8 @@ Usa [yt-dlp](https://github.com/yt-dlp/yt-dlp) y ffmpeg (vía [youtubedl-android
   de Android Auto (tocar 10 veces «Versión e información de permisos» en sus ajustes; luego, menú ⋮).
   El vídeo en la pantalla del coche no es posible todavía para apps propias: Google lo abre para el coche aparcado
   este año (Android 17 o superior) solo a las apps que lo solicitan.
+- **DJ Opus**, en Música (también en la web y en el coche): cruza las canciones, las presenta con la voz del móvil y a veces cuenta
+  un dato de Wikipedia. Se puede elegir cuánto habla. Con un **ambiente** («años 80», «para correr»…) elige él las canciones.
 - **Comentarios**, descripción y página del **canal**.
 - Botón **Atrás** con historial completo.
 - **Se actualiza sola**: yt-dlp en segundo plano y la propia app desde las Releases de este repositorio.
@@ -49,6 +51,8 @@ el APK se genera igualmente sin él.
   - `Repo.kt` / `Details.kt` → llamadas a yt-dlp (vídeo, relacionados, comentarios, canal).
   - `Downloads.kt` / `DlPlan.kt` / `DownloadUi.kt` / `DownloadService.kt` → descargas: cola, calidades, ventana y aviso.
   - `AutoLibrary.kt` / `CarLink.kt` → lo que se ve en Android Auto.
+  - `Dj.kt` / `DjTalk.kt` / `DjFacts.kt` → DJ Opus: mezcla y voz, lo que dice, y de dónde salen los datos.
+  - `VibePlan.kt` / `VibePool.kt` → «Ambiente»: qué listas buscar y cómo elegir de ellas.
   - `Innertube.kt` → búsqueda directa en YouTube (rápida y con fecha de subida).
   - `PlayerCache.kt` / `PlaybackService.kt` / `Quality.kt` → reproductor, caché, segundo plano y calidad.
   - `Shorts.kt`, `Social.kt`, `Cast.kt`, `Updater.kt`, `History.kt` → Shorts, comentarios/canal, TV, actualizaciones, historial.

@@ -157,6 +157,10 @@ body.has-mbar #view{padding-bottom:124px}
 .mctl button.on,.mb button.on{color:var(--red)}
 .mctl button.on[data-i=up] .ic,.mctl button.on[data-i=down] .ic,.mb button.on[data-i=up] .ic{fill:#ff233840}
 .mctl .big,.mb .big,.mctl .big:hover,.mb .big:hover{background:#fff;color:#0d0d0f}.mctl .big{min-width:64px;min-height:64px;font-size:1.2em}
+.dj{display:grid;grid-template-columns:auto auto 1fr;align-items:center;gap:8px;width:min(100%,42vh)}
+.djb{border-radius:99px;font-weight:600;white-space:nowrap}.dj.on .djb{background:var(--red);color:#fff}.dj.on .djb:hover{background:#ff5a5c}
+.djl{background:none;padding:0;min-width:44px;color:var(--sub)}.djl:hover{background:#ffffff14;color:#fff}
+.djs{font-size:.84em;color:var(--sub);line-height:1.35;text-align:left;min-width:0}.dj:not(.on) .djs{grid-column:2/4}.djs.talk{color:var(--fg);grid-column:1/4;text-align:center;text-wrap:pretty}
 .vibe{display:flex;flex-direction:column;gap:8px;font-size:.88em;color:var(--sub);width:min(100%,42vh)}
 .vibe input,#msearch{background:var(--card);border:1px solid var(--line);border-radius:99px;padding:0 20px;height:3em;outline:none;width:100%;min-width:0;color:var(--fg);transition:border-color .18s}
 .vibe input{font-size:1.1em;text-align:center}.vibe input:focus,#msearch:focus{border-color:#ffffff4d}

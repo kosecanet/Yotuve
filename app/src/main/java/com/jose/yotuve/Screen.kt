@@ -157,6 +157,12 @@ object Screen {
         send(JSONObject().put("t", "cmd").put("c", c).apply { v?.let { put("v", it) } })
     }
 
+    /** DJ Opus: que la web diga esto con su voz, o que mezcle ya con otra canción. */
+    fun say(text: String) = send(JSONObject().put("t", "say").put("say", text))
+    fun mix(o: JSONObject) = send(o.put("t", "mix"))
+    /** La web ha pasado sola a esta canción (mezcla del DJ). */
+    fun went(t: Track) { paused = false; lastId = t.id; lastPos = 0 }
+
     private var changed: Job? = null
     /** La lista de música ha cambiado (también por canciones añadidas solas): la web la vuelve a pedir. */
     fun musicChanged() {

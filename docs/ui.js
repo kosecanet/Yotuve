@@ -309,7 +309,7 @@
   // ---------- Música
   let M = { q: [], i: -1, on: false, sh: false, rp: 0, vibe: '', r: {} };
   const mAct = (m, a) => YV.rpc(m, a || {}, 30000).then((s) => { setMusic(s); return s; }).catch((e) => { toast(e.message); });
-  function setMusic(s) { if (s && s.q) { M = s; paintMusic(); paintBar(); } }
+  function setMusic(s) { if (s && s.q) { M = s; YV.dj.on = !!(s.dj && s.dj.on); paintMusic(); paintBar(); } }
   let mT = 0;   // el móvil avisa de que la lista ha cambiado (añadió una canción sola, la tocaste allí…)
   YV.on.music = () => { clearTimeout(mT); mT = setTimeout(() => YV.rpc('music', {}, 15000).then(setMusic).catch(() => {}), 200); };
   const mcur = () => M.q[M.i];
@@ -503,6 +503,19 @@
       h('button', { icon: 'plus', 'aria-label': 'Añadir al final', title: 'Añadir al final', 'data-f': true, onclick: () => mAct('music.add', c).then(() => toast('Añadida al final')) }),
       h('button', { icon: 'download', 'aria-label': 'Descargar', title: 'Descargar', 'data-f': true, onclick: () => dlOpen(c, 'a') }));
   }
+  // ---------- DJ Opus: el botón y lo que está diciendo
+  let djSay = '';
+  const djText = () => djSay || (!M.dj || !M.dj.on ? 'Mezcla las canciones y te las presenta' : ['Solo mezcla', 'Habla poco', 'Presenta algunas', 'Habla en cada canción'][M.dj.lv]);
+  function djCtl() {
+    if (!M.dj) return null;   // versión de la app anterior a DJ Opus
+    const on = M.dj.on;
+    return h('div', { class: 'dj' + (on ? ' on' : '') },
+      h('button', { class: 'djb', icon: 'dj', 'aria-pressed': String(on), 'data-f': true, onclick: () => mAct('dj', { on: !on }) }, h('span', { text: 'DJ Opus' })),
+      on ? h('button', { class: 'djl', icon: 'mandos', 'aria-label': 'Cuánto habla DJ Opus', title: 'Cuánto habla: ' + ['nada', 'poco', 'normal', 'mucho'][M.dj.lv], 'data-f': true, onclick: () => mAct('dj', { lv: (M.dj.lv + 1) % 4 }) }) : null,
+      h('div', { class: 'djs' + (djSay ? ' talk' : ''), id: 'djsay', role: 'status', text: djText() }));
+  }
+  YV.on.say = (t) => { djSay = t; const e = $('djsay'); if (e) { e.textContent = djText(); e.classList.toggle('talk', !!t); } };
+
   function paintMusic() {
     const left = $('mleft'), mq = $('mq'); if (!left || !mq) return;
     const c = mcur(), r = c ? (M.r[c.id] || 0) : 0, mp = YV.cur && YV.cur.mode === 'music';
@@ -523,8 +536,8 @@
         h('button', { icon: 'down', class: r === -1 ? 'on' : '', 'aria-label': 'No me gusta', 'data-f': true, onclick: () => mAct('music.dislike') }),
         h('button', { id: 'mletra', icon: 'letra', class: lyrOn() ? 'on' : '', 'aria-label': 'Ver la letra', title: 'Letra', 'data-f': true, onclick: () => setTab(!lyrOn()) }),
         c ? h('button', { icon: 'download', 'aria-label': 'Descargar esta canción', title: 'Descargar', 'data-f': true, onclick: () => dlOpen(Object.assign({ i: M.i }, c), 'a') }) : null),
-      volCtl(h('div', { class: 'vol' })),
-      h('label', { class: 'vibe' }, 'Ambiente (para las canciones automáticas)',
+      volCtl(h('div', { class: 'vol' })), djCtl(),
+      h('label', { class: 'vibe' }, 'Ambiente (canciones automáticas' + (M.dj ? ' y DJ Opus)' : ')'),
         h('input', { type: 'text', value: M.vibe || '', placeholder: 'p. ej. años 80, alegre', 'data-f': true, onchange: (e) => mAct('music.vibe', { v: e.target.value }) })),
       M.st ? h('div', { class: 'cm', text: M.st }) : null);
     paintHead(); mq.replaceChildren();

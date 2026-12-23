@@ -73,6 +73,7 @@ fun MusicScreen(onBack: () -> Unit) {
 
         // Parte fija arriba: canción actual, controles y ambiente
         NowPlaying()
+        DjBar()
         VibeBar()
         // La lista ocupa el resto de la pantalla y se desplaza por su cuenta
         LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
@@ -202,7 +203,71 @@ private fun NowPlaying() {
     }
 }
 
-/** Ambiente en una línea: una frase que guía las canciones auto (p. ej. "años 80", "alegre"). */
+/** Botón de DJ Opus; encendido, dice lo que está contando y deja elegir cuánto habla y con qué voz. */
+@Composable
+private fun DjBar() {
+    var setup by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.height(40.dp).clip(RoundedCornerShape(20.dp)).background(if (Dj.on) MRed else MCard).clickable { Dj.toggle() }.padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Headphones, null, tint = Color.White, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp)); Text("DJ Opus", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.White, maxLines = 1)
+        }
+        Spacer(Modifier.width(10.dp))
+        val say = Dj.saying
+        Text(when {
+            !Dj.on -> "Mezcla las canciones y te las presenta"
+            say != null -> say + if (Dj.fromWiki) " (Wikipedia)" else ""
+            Dj.mute -> "Este móvil no tiene voz en español: solo mezclo"
+            else -> listOf("Solo mezcla", "Mezcla y habla poco", "Mezcla y presenta", "Mezcla y habla mucho")[Dj.level]
+        }, color = if (say != null) Color.White else MSub, fontSize = 12.sp, lineHeight = 15.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (Dj.on) IconButton(onClick = { setup = true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Tune, "Ajustes de DJ Opus", tint = Color.White, modifier = Modifier.size(20.dp)) }
+    }
+    if (setup) DjSetup { setup = false }
+}
+
+@Composable
+private fun DjSetup(onDismiss: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var voices by remember { mutableStateOf<List<android.speech.tts.Voice>?>(null) }
+    var voice by remember { mutableStateOf(DjVoice.chosen()) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(Unit) { voices = DjVoice.voices() }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("DJ Opus") },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 460.dp)) {
+                item { Text("Cuánto habla", fontWeight = FontWeight.Bold, fontSize = 13.sp) }
+                val names = listOf("Nada, solo mezcla", "Poco", "Normal", "En cada canción")
+                items(4) { i -> Pick(names[i], Dj.level == i) { Dj.changeLevel(i) } }
+                item { Text("Voz", fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp)) }
+                val l = voices
+                if (l == null) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 12.dp), color = MRed) }
+                else if (l.isEmpty()) item {
+                    Column {
+                        Text("Este móvil no tiene ninguna voz en español. Se instala gratis en los ajustes de «Texto a voz» de Android.", color = MSub, fontSize = 13.sp)
+                        TextButton(onClick = { runCatching { ctx.startActivity(android.content.Intent("com.android.settings.TTS_SETTINGS")) } }) { Text("Abrir ajustes de voz") }
+                    }
+                }
+                else itemsIndexed(l) { i, v ->
+                    val where = if (v.locale.country == "ES") "España" else v.locale.getDisplayCountry(java.util.Locale("es")).ifBlank { "Español" }
+                    Pick("Voz ${i + 1} · $where" + if (v.isNetworkConnectionRequired) " · necesita conexión" else "", (voice ?: l.first().name) == v.name) {
+                        voice = v.name; DjVoice.choose(v.name); scope.launch { Dj.sample() }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Hecho") } })
+}
+
+@Composable
+private fun Pick(text: String, on: Boolean, pick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClick = pick), verticalAlignment = Alignment.CenterVertically) {
+        RadioButton(selected = on, onClick = pick, colors = RadioButtonDefaults.colors(selectedColor = MRed), modifier = Modifier.size(40.dp))
+        Text(text, fontSize = 14.sp)
+    }
+}
+
+/** Ambiente en una línea: una frase que guía las canciones que se añaden solas y las que pone DJ Opus (p. ej. "años 80", "alegre"). */
 @Composable
 private fun VibeBar() {
     var text by remember { mutableStateOf(Music.vibe) }

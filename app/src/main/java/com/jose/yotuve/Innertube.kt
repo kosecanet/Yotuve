@@ -357,29 +357,60 @@ object Innertube {
     suspend fun musicSearch(q: String): List<Song> = withContext(Dispatchers.IO) {
         val j = musicPost("search", JSONObject().put("context", musicCtx()).put("query", q)
             .put("params", java.net.URLDecoder.decode("EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D", "UTF-8")))   // filtro "Canciones"
+        songRows(j)
+    }
+
+    /** Las canciones de una respuesta de YouTube Music: resultados de búsqueda o contenido de una lista. */
+    private fun songRows(j: JSONObject): List<Song> {
         val out = ArrayList<Song>()
         walk(j) { k, o ->
             if (k == "musicResponsiveListItemRenderer") {
                 var vid: String? = o.optJSONObject("playlistItemData")?.optString("videoId")?.takeIf { it.length == 11 }
                 if (vid == null) walk(o) { kk, oo -> if (kk == "watchEndpoint" && vid == null) vid = oo.optString("videoId").takeIf { it.length == 11 } }
                 val id = vid ?: return@walk
+                if ("GREY_OUT" in o.optString("musicItemRendererDisplayPolicy")) return@walk   // no disponible aquí
                 val cols = o.optJSONArray("flexColumns") ?: return@walk
-                fun col(i: Int) = cols.optJSONObject(i)?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
-                    ?.optJSONObject("text")?.optJSONArray("runs")
+                fun runs(a: JSONArray?, i: Int, kind: String) = a?.optJSONObject(i)?.optJSONObject(kind)?.optJSONObject("text")?.optJSONArray("runs")
+                fun col(i: Int) = runs(cols, i, "musicResponsiveListItemFlexColumnRenderer")
                 val title = col(0)?.optJSONObject(0)?.optString("text") ?: return@walk
                 val runs = col(1)
                 val parts = (0 until (runs?.length() ?: 0)).map { runs!!.getJSONObject(it).optString("text") }
                     .filter { it.isNotBlank() && it.trim() != "•" && it.trim() != "&" && it.trim() != "," }
-                val dur = parts.lastOrNull { Regex("""^\d+:\d\d(:\d\d)?$""").matches(it.trim()) }?.let(::parseDuration)
+                // En la búsqueda la duración va con el artista; en una lista, en su propia columna
+                val time = parts.lastOrNull { Regex("""^\d+:\d\d(:\d\d)?$""").matches(it.trim()) }
+                    ?: runs(o.optJSONArray("fixedColumns"), 0, "musicResponsiveListItemFixedColumnRenderer")?.optJSONObject(0)?.optString("text")
                 val artist = parts.firstOrNull { it != "Canción" && it != "Song" } ?: ""
-                out += Song(Video(id, title, artist, dur, null, "https://i.ytimg.com/vi/$id/hqdefault.jpg"), musicType(o).ifEmpty { "ATV" })
+                out += Song(Video(id, title, artist, time?.let(::parseDuration), null, "https://i.ytimg.com/vi/$id/hqdefault.jpg"), musicType(o).ifEmpty { "ATV" })
             }
         }
-        out.distinctBy { it.video.id }
+        return out.distinctBy { it.video.id }
+    }
+
+    /** Una lista de reproducción de YouTube Music. */
+    data class MusicList(val id: String, val title: String)
+
+    /** Busca listas: [featured] las que hace YouTube Music; si no, las de la gente. */
+    suspend fun musicLists(q: String, featured: Boolean): List<MusicList> = withContext(Dispatchers.IO) {
+        val j = musicPost("search", JSONObject().put("context", musicCtx()).put("query", q)
+            .put("params", if (featured) "EgeKAQQoADgBagwQDhAKEAMQBBAJEAU=" else "EgeKAQQoAEABagwQDhAKEAMQBBAJEAU="))
+        val out = ArrayList<MusicList>()
+        walk(j) { k, o ->
+            if (k == "musicResponsiveListItemRenderer") {
+                val id = o.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId")?.takeIf { it.startsWith("VL") } ?: return@walk
+                val title = text(o.optJSONArray("flexColumns")?.optJSONObject(0)?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")?.optJSONObject("text")) ?: return@walk
+                out += MusicList(id, title)
+            }
+        }
+        out.distinctBy { it.id }
+    }
+
+    /** Las canciones de una lista (las 100 primeras). */
+    suspend fun musicList(id: String): List<Song> = withContext(Dispatchers.IO) {
+        songRows(musicPost("browse", JSONObject().put("context", musicCtx()).put("browseId", id)))
     }
 
     /** Etiquetas, descripción, categoría y año de un vídeo/canción (petición ligera). */
-    data class Meta(val tags: List<String>, val description: String, val category: String, val year: Int?)
+    data class Meta(val tags: List<String>, val description: String, val category: String, val year: Int?, val views: Long? = null)
 
     private val metaCache = Lru<String, Meta>(200)
 
@@ -394,7 +425,7 @@ object Innertube {
         val year = Regex("""Released on: (\d{4})""").find(desc)?.groupValues?.get(1)?.toIntOrNull()
             ?: Regex("""℗ ?(\d{4})""").find(desc)?.groupValues?.get(1)?.toIntOrNull()
             ?: mf?.optString("publishDate")?.take(4)?.toIntOrNull()
-        val m = Meta((0 until (kw?.length() ?: 0)).map { kw!!.getString(it) }, desc, mf?.optString("category") ?: "", year)
+        val m = Meta((0 until (kw?.length() ?: 0)).map { kw!!.getString(it) }, desc, mf?.optString("category") ?: "", year, vd?.optString("viewCount")?.toLongOrNull())
         synchronized(metaCache) { metaCache[id] = m }
         m
     }

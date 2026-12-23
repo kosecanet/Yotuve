@@ -175,7 +175,7 @@ class PlaybackService : MediaLibraryService() {
     /** Si cierras la app desde recientes, se para la música (salvo que estés usando Android Auto). */
     override fun onTaskRemoved(rootIntent: Intent?) {
         if (CarLink.on) return
-        if (!Screen.on) Music.stop()
+        if (!Screen.on) { Dj.set(false); Music.stop() }
         PlayerHolder.current()?.let { it.stop(); it.clearMediaItems() }
         stopSelf()
     }
