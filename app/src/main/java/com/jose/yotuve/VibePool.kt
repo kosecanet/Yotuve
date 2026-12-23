@@ -34,18 +34,32 @@ object VibePool {
     private suspend fun <T> List<Deferred<List<T>>>.each() = awaitAll()
     private suspend fun <T> safe(f: suspend () -> List<T>): List<T> = try { f() } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
 
+    private var shelves: Pair<Long, List<Innertube.Shelf>>? = null
+    /** Las listas de las secciones de YouTube Music que encajan con la frase, con su peso. */
+    private suspend fun official(p: VibePlan.Parsed): List<Pair<Innertube.MusicList, Double>> = coroutineScope {
+        val all = shelves?.takeIf { System.currentTimeMillis() - it.first < 24 * 3600_000L }?.second
+            ?: safe { Innertube.musicShelves() }.also { if (it.isNotEmpty()) shelves = System.currentTimeMillis() to it }
+        val use = VibePlan.shelves(all.map { it.title }, p)
+        use.map { s -> async { safe { Innertube.shelfLists(all.first { it.title == s.name }) }.map { it to VibePlan.official(it.title, p, s) } } }.each()
+            .flatten().filter { it.second > 0 }.distinctBy { it.first.id }.sortedByDescending { it.second }.take(5)   // a igualdad, en el orden de YouTube Music
+    }
+
     private suspend fun load(p: VibePlan.Parsed): List<VibePlan.Cand> = coroutineScope {
         if (p.lists.isEmpty()) return@coroutineScope emptyList()
-        val found = p.lists.flatMap { q -> listOf(true, false).map { f -> async { safe { Innertube.musicLists(q, f) }.take(6) } } }.each()
-        // Las que mejor encajan por su nombre, y a igualdad, las primeras de cada búsqueda. Con 7 hay de sobra para comparar
-        val best = found.flatMap { l -> l.mapIndexed { i, x -> Triple(x, VibePlan.trust(x.title, p), i) } }.filter { it.second > 0 }
-            .groupBy { it.first.id }.values.map { g -> g.maxBy { it.second } }.sortedByDescending { it.second - it.third * 0.06 }.take(7)
-        val songs = best.map { (l, _, _) -> async { safe { Innertube.musicList(l.id) } } }.each()
-        val pool = VibePlan.merge(best.mapIndexed { i, b -> b.second to songs[i].filter(::ok).map(::song) })
-        Diag.log("ambiente «${p.text}»: " + best.mapIndexed { i, b -> "${b.first.title.take(28)} (${songs[i].size})" }.joinToString(", ").ifEmpty { "sin listas" } + " → ${pool.size} canciones")
+        val own = official(p)
+        // Con buenas listas de su sección, de buscar solo se añaden las de YouTube Music; si no hay, también las de la gente
+        val found = (if (own.size >= 4) listOf(p.lists.first() to true) else p.lists.flatMap { listOf(it to true, it to false) })
+            .map { (q, f) -> async { safe { Innertube.musicLists(q, f) }.take(6).mapIndexed { i, l -> Triple(l, VibePlan.trust(l.title, p) * if (f) VibePlan.FEATURED else 1.0, i) } } }.each().flatten()
+            .filter { it.second > 0 && own.none { o -> o.first.id == it.first.id } }
+            .groupBy { it.first.id }.values.map { g -> g.maxBy { it.second } }.sortedByDescending { it.second - it.third * 0.06 }.map { it.first to it.second }
+        val best = own + found.take(if (own.size >= 4) 3 else 8 - own.size)
+        val songs = best.map { (l, _) -> async { safe { Innertube.musicList(l.id) } } }.each()
+        val lists = best.mapIndexed { i, b -> b.second to songs[i].filter(::ok).map(::song) }
+        val pool = VibePlan.merge(lists)
+        Diag.log("ambiente «${p.text}»: " + best.mapIndexed { i, b -> (if (i < own.size) "★" else "") + "${b.first.title.take(28)} (${songs[i].size})" }.joinToString(", ").ifEmpty { "sin listas" } + " → ${pool.size} canciones")
         if (pool.size >= 15) return@coroutineScope pool
         // Pocas listas: se completa con lo que salga de buscar canciones, con poco peso
         val more = p.lists.map { q -> async { safe { Innertube.musicSearch(q) }.filter(::ok).map(::song) } }.each()
-        VibePlan.merge(best.mapIndexed { i, b -> b.second to songs[i].filter(::ok).map(::song) } + more.map { 0.35 to it })
+        VibePlan.merge(lists + more.map { 0.35 to it })
     }
 }

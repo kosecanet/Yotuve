@@ -63,4 +63,33 @@ class VibePlanTest {
         val t = VibePlan.Taste(badArtists = setOf("malo"), recent = setOf(VibePlan.songKey("B", "Bueno")))
         assertEquals("C", pool.maxBy { VibePlan.score(it, t) }.song.title); assertEquals("A", pool.minBy { VibePlan.score(it, t) }.song.title)
     }
+
+    private val names = listOf("1980s", "1990s", "Feel Good", "Chill", "Commute", "Energize", "Focus", "Party", "Romance", "Sad", "Sleep", "Workout", "Classical", "Dance & Electronic", "Decades",
+        "Family", "Folk & Acoustic", "Hip-Hop", "Indie & Alternative", "Jazz", "Latin", "Metal", "Pop", "K-Pop", "R&B & Soul", "Reggae & Caribbean", "Rock")
+    private fun sh(t: String) = VibePlan.shelves(names, VibePlan.parse(t)).map { it.name to it.whole }
+
+    @Test fun reconoce_las_secciones_de_youtube_music() {
+        assertEquals(listOf("1980s" to true, "Decades" to false), sh("años 80")); assertEquals(listOf("Feel Good" to true), sh("alegre"))
+        assertEquals(listOf("Workout" to true), sh("para correr")); assertEquals(listOf("Workout" to true), sh("para salir a correr"))
+        assertEquals(listOf("Rock" to true), sh("rock")); assertEquals(listOf("Pop" to true), sh("pop")); assertEquals(listOf("Dance & Electronic" to true), sh("electrónica"))
+        assertEquals("el reggaeton no es reggae", listOf("Latin" to false), sh("reggaeton")); assertEquals(listOf("Family" to true), sh("infantil"))
+        assertEquals(setOf("1980s" to false, "Decades" to false, "Rock" to false), sh("rock español años 80").toSet())
+        assertTrue(sh("la movida madrileña").isEmpty()); assertTrue(VibePlan.shelves(emptyList(), VibePlan.parse("rock")).isEmpty())
+    }
+
+    @Test fun de_una_seccion_solo_valen_las_listas_que_encajan() {
+        val p80 = VibePlan.parse("años 80"); val s80 = VibePlan.Shelf("1980s", true)
+        assertTrue(VibePlan.official("'80s Party", p80, s80) >= 1.2); assertEquals("de otra década", 0.0, VibePlan.official("90s Rock", p80, s80), 0.0)
+        assertTrue("más que una de la gente", VibePlan.official("80s Hits", p80, s80) > VibePlan.trust("80s Hits", p80))
+        val pr = VibePlan.parse("rock español años 80"); val part = VibePlan.Shelf("1980s", false)
+        assertEquals(0.0, VibePlan.official("80s Rock Anthems", pr, part), 0.0); assertTrue(VibePlan.official("Rock español de los 80", pr, part) > 1.4)
+        val sa = VibePlan.parse("salsa"); assertEquals(0.0, VibePlan.official("Reggaeton Hits", sa, VibePlan.Shelf("Latin", false)), 0.0); assertTrue(VibePlan.official("Salsa Clásica", sa, VibePlan.Shelf("Latin", false)) > 1.4)
+        // Para correr, primero las que lo dicen
+        val pc = VibePlan.parse("para correr"); val w = VibePlan.Shelf("Workout", true)
+        assertTrue(VibePlan.official("Running Motivation", pc, w) > VibePlan.official("Gym Beast Mode", pc, w)); assertTrue(VibePlan.official("Gym Beast Mode", pc, w) > 1.0)
+        assertTrue("pop inglés para «pop español»", VibePlan.trust("80s Pop", VibePlan.parse("pop español años 80")) < 0.4)
+        assertTrue(VibePlan.trust("Spanish Pop 80s", VibePlan.parse("pop español años 80")) > 0.9)
+        assertTrue(VibePlan.official("Kids Party", VibePlan.parse("infantil"), VibePlan.Shelf("Family", true)) > 1.0)
+        assertTrue(VibePlan.official("Christmas Classics", VibePlan.parse("navidad"), VibePlan.Shelf("Christmas", true)) > 1.0)
+    }
 }

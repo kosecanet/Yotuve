@@ -324,8 +324,8 @@ object Innertube {
                 "X-YouTube-Client-Name" to "67", "X-YouTube-Client-Version" to MUSIC_VERSION),
             what = "YouTube Music", readTimeoutMs = 8000))
 
-    private fun musicCtx() = JSONObject().put("client", JSONObject()
-        .put("clientName", "WEB_REMIX").put("clientVersion", MUSIC_VERSION).put("hl", lang()).put("gl", country()))
+    private fun musicCtx(hl: String = lang()) = JSONObject().put("client", JSONObject()
+        .put("clientName", "WEB_REMIX").put("clientVersion", MUSIC_VERSION).put("hl", hl).put("gl", country()))
 
     private fun musicType(o: JSONObject): String {
         var t = ""
@@ -399,6 +399,36 @@ object Innertube {
                 val id = o.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId")?.takeIf { it.startsWith("VL") } ?: return@walk
                 val title = text(o.optJSONArray("flexColumns")?.optJSONObject(0)?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")?.optJSONObject("text")) ?: return@walk
                 out += MusicList(id, title)
+            }
+        }
+        out.distinctBy { it.id }
+    }
+
+    /** Una sección de «ambientes y géneros» de YouTube Music. */
+    data class Shelf(val title: String, val params: String)
+
+    /** Las secciones que hay. Se piden en inglés para reconocerlas por su nombre; el país sigue siendo el tuyo. */
+    suspend fun musicShelves(): List<Shelf> = withContext(Dispatchers.IO) {
+        val j = musicPost("browse", JSONObject().put("context", musicCtx("en")).put("browseId", "FEmusic_moods_and_genres"))
+        val out = ArrayList<Shelf>()
+        walk(j) { k, o ->
+            if (k == "musicNavigationButtonRenderer") {
+                val title = text(o.optJSONObject("buttonText")) ?: return@walk
+                val p = o.optJSONObject("clickCommand")?.optJSONObject("browseEndpoint")?.optString("params")?.ifBlank { null } ?: return@walk
+                out += Shelf(title, p)
+            }
+        }
+        out.distinctBy { it.title }
+    }
+
+    /** Las listas de una sección, en el orden en que las pone YouTube Music. */
+    suspend fun shelfLists(s: Shelf): List<MusicList> = withContext(Dispatchers.IO) {
+        val j = musicPost("browse", JSONObject().put("context", musicCtx("en")).put("browseId", "FEmusic_moods_and_genres_category").put("params", s.params))
+        val out = ArrayList<MusicList>()
+        walk(j) { k, o ->
+            if (k == "musicTwoRowItemRenderer") {
+                val id = o.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId")?.takeIf { it.startsWith("VL") } ?: return@walk
+                out += MusicList(id, text(o.optJSONObject("title")) ?: return@walk)
             }
         }
         out.distinctBy { it.id }

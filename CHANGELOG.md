@@ -2,6 +2,14 @@
 
 La sección de arriba es la de la próxima versión: se usa como notas al publicar.
 
+## 23/12/2026 · «Ambiente» con las secciones de YouTube Music
+
+- «Ambiente» y DJ Opus usan primero las listas que YouTube Music tiene ordenadas por ambientes y géneros (fiesta, relax,
+  entrenar, rock, años 80…), hechas por ellos. Cuentan más que las listas de la gente.
+- Si pides varias cosas a la vez («rock español años 80»), de esas secciones solo se usan las listas que lo cumplen todo;
+  el resto se busca como hasta ahora.
+- «Pop español» ya no se llena de pop en inglés.
+
 ## 23/12/2026 · DJ Opus, y «Ambiente» acierta más
 
 **DJ Opus** (botón nuevo en Música; también en la web y en el coche)
