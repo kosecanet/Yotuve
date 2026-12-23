@@ -13,7 +13,11 @@ import okhttp3.Request
  * Solo vive en memoria: al cerrar la app se olvida.
  */
 object YtVisit {
-    class Visit(val id: String, val cookies: String, val at: Long) { val age get() = System.currentTimeMillis() - at }
+    class Visit(val id: String, val cookies: String, val at: Long) {
+        val age get() = System.currentTimeMillis() - at
+        /** Para el medidor: qué ha dado YouTube, sin enseñar los valores. */
+        fun describe() = "OK, identificador de ${id.length} letras, cookies " + cookies.split("; ").map { it.substringBefore('=') }.joinToString(",")
+    }
 
     @Volatile private var current: Visit? = null
     private val lock = Mutex()

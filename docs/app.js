@@ -231,6 +231,7 @@
     stopPlayback(true);
     want = true; stalls = []; seekT = jumpT = Date.now(); holding = false;
     YV.cur = d; sep = !!(d.a && d.mode !== 'music');
+    if (YV.clock && YV.clock.id === d.id && !YV.clock.msg) YV.clock.msg = Date.now();
     const music = d.mode === 'music';
     $('ttl').textContent = d.title || ''; $('sub').textContent = d.ch || '';
     $('spin').classList.remove('hidden'); $('msg').classList.add('hidden'); $('next').classList.add('hidden');
@@ -283,11 +284,16 @@
 
   vid.addEventListener('waiting', () => { if (sep) sync(); else $('spin').classList.remove('hidden'); });
   aud.addEventListener('waiting', sync); vid.addEventListener('canplay', sync); aud.addEventListener('canplay', sync);
+  YV.loads = [];
   // Medidor: cuánto ha tardado el último vídeo en verse (sale en Ajustes)
   vid.addEventListener('playing', () => {
     const k = YV.clock; if (!k || !YV.cur || k.id !== YV.cur.id) return; YV.clock = null;
     const s = (ms) => (ms / 1000).toFixed(1).replace('.', ',') + ' s', now = Date.now();
-    setTimeout(() => { YV.last = 'imagen a los ' + s(now - k.t0) + (k.how ? ' · ' + k.how : ''); }, 1500);
+    setTimeout(() => {
+      const at = (x) => x ? s(x - k.t0) : '?';
+      YV.loads.push(new Date(k.t0).toTimeString().slice(0, 8) + ' ' + k.id + ' el móvil lo recoge a los ' + at(k.ack) + ', enlaces a los ' + at(k.msg) + ', imagen a los ' + at(now) + ' (' + (curH || '?') + 'p)' + (tries[k.id] ? ', reintentos ' + tries[k.id] : '') + (k.how ? ' · ' + k.how : ''));
+      if (YV.loads.length > 12) YV.loads.shift();
+      YV.last = 'imagen a los ' + s(now - k.t0) + (k.how ? ' · ' + k.how : ''); }, 1500);
   });
   vid.addEventListener('playing', () => { $('spin').classList.add('hidden'); $('msg').classList.add('hidden'); });
   vid.addEventListener('pause', () => { if (YV.cur && !sep) report('st'); });

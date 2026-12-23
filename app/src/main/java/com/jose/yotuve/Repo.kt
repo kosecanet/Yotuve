@@ -412,29 +412,44 @@ object Repo {
         synchronized(infoCache) { infoCache[v.id] }?.let { (t, r) ->
             if (System.currentTimeMillis() - t < 3 * 3600_000L) { Diag.links = "enlaces: ya listos"; return@withContext r.first }
         }
-        val d = if (synchronized(noDirect) { v.id in noDirect }) Innertube.Direct(null, "no vale para este vídeo")
-            else try { Innertube.streams(v, maxHeight) }
-            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Innertube.Direct(null, e.javaClass.simpleName) }
-        val direct = d.st
-        val tDirect = System.currentTimeMillis() - t0
-        var how = if (direct != null) "directo ${d.client} ${fmtSec(tDirect)}" else "directo falló (${d.why.ifBlank { "?" }}, ${fmtSec(tDirect)})"
-        val st = direct ?: run {
-            waitReady()
-            val t1 = System.currentTimeMillis()
-            // Si YouTube ya dijo que android_vr no vale para este vídeo (pide sesión), el modo rápido de yt-dlp
-            // usa ese mismo cliente y fallaría igual: se salta y se va directo a la extracción completa.
-            val vrRefused = d.refused
-            val fast = if (vrRefused) null else try { extract(v, maxHeight, fast = true) }
-                catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                catch (_: Exception) { null }
-            how += if (vrRefused) " → yt-dlp completo" else " → yt-dlp rápido ${fmtSec(System.currentTimeMillis() - t1)}" + if (fast == null) " falló" else ""
-            (fast ?: extract(v, maxHeight, fast = false).also { how += " ${fmtSec(System.currentTimeMillis() - t1)}" }).first
+        // El enlace directo tiene 0,9 s de ventaja; si no ha llegado, yt-dlp sale también y se usa el primero que acabe
+        fun since(t: Long) = fmtSec(System.currentTimeMillis() - t)
+        val direct0 = App.instance.scope.async {
+            if (synchronized(noDirect) { v.id in noDirect }) Innertube.Direct(null, "no vale para este vídeo")
+            else try { Innertube.streams(v, maxHeight) } catch (e: Exception) { Innertube.Direct(null, e.javaClass.simpleName) }
         }
+        var d = kotlinx.coroutines.withTimeoutOrNull(900) { direct0.await() }
+        var how = ""
+        val t1 = System.currentTimeMillis()
+        val st: Streams = d?.st ?: run {
+            val refused = d?.refused ?: true
+            val slow = App.instance.scope.async { runCatching { viaYtdlp(v, maxHeight, refused) } }
+            if (d == null) {
+                val first = kotlinx.coroutines.selects.select<Any> { direct0.onAwait { it }; slow.onAwait { it } }
+                if (first is Innertube.Direct) d = first
+            }
+            d?.st ?: slow.await().getOrElse { e -> if (d == null) d = direct0.await(); d?.st ?: throw e }
+                .also { if (d?.st !== it) how = " → yt-dlp ${if (refused) "completo" else "rápido o completo"} ${since(t1)}" }
+        }
+        val direct = d?.st?.takeIf { it === st }
+        how = if (direct != null) "directo ${d?.client} ${since(t0)}"
+            else "directo " + (d?.let { "falló (${it.why.ifBlank { "?" }})" } ?: "no llegó a tiempo") + how + ", total ${since(t0)}"
         synchronized(streamsCache) { streamsCache[v.id] = System.currentTimeMillis() to st }
         synchronized(fromDirect) { if (direct != null) fromDirect += v.id else fromDirect -= v.id }
-        Diag.links = "enlaces: $how"
+        Diag.links = "enlaces: $how"; Diag.log("${v.id} enlaces: $how")
         st
     }
+
+    /** Si YouTube ha rechazado la petición directa, el modo rápido (mismo tipo de cliente) fallaría igual: se salta. */
+    private suspend fun viaYtdlp(v: Video, maxHeight: Int, refused: Boolean): Streams {
+        waitReady()
+        val fast = if (refused) null else try { extract(v, maxHeight, fast = true) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+        return (fast ?: extract(v, maxHeight, fast = false)).first
+    }
+
+    /** Para el medidor: yt-dlp completo, sin usar ni guardar nada en memoria. */
+    suspend fun measureYtdlp(v: Video): Streams { waitReady(); return extract(v, 1080, fast = false).first }
 
     /** ¿Wifi (o una red sin límite de datos)? */
     fun unmetered() = runCatching {
@@ -552,6 +567,7 @@ object Repo {
      * que menos pegas pone).
      */
     suspend fun webStreams(v: Video, attempt: Int): Streams = withContext(Dispatchers.IO) {
+        Diag.log("${v.id} la web no pudo con el enlace: intento $attempt con yt-dlp")
         invalidate(v.id); skipDirectFor(v.id)
         waitReady()
         val st = if (attempt <= 1) extract(v, 1080, fast = false).first
@@ -650,10 +666,3 @@ object Repo {
 }
 
 fun fmtSec(ms: Long) = "%.1f s".format(ms / 1000.0)
-
-/** Último tiempo de carga medido, visible en el menú ⋮ para saber dónde se va el tiempo. */
-object Diag {
-    @Volatile var links = ""
-    @Volatile var text = ""
-    @Volatile var t0 = 0L
-}

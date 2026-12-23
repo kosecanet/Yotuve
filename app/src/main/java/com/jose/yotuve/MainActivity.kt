@@ -459,6 +459,7 @@ class MainVM : ViewModel() {
                 if (shortsOpen || Music.active) return
                 if (state == androidx.media3.common.Player.STATE_READY && Diag.t0 > 0) {
                     Diag.text = "Último vídeo: ${Diag.links} · imagen a los ${fmtSec(System.currentTimeMillis() - Diag.t0)}"
+                    Diag.log("${current?.id} móvil: imagen a los ${fmtSec(System.currentTimeMillis() - Diag.t0)}")
                     Diag.t0 = 0; current?.id?.let(Repo::linkWorked)
                 }
                 if (state == androidx.media3.common.Player.STATE_ENDED) onEnded()
@@ -537,6 +538,7 @@ class MainVM : ViewModel() {
         if (retryId != v.id || now - lastRetry > 600_000) { retryId = v.id; retries = 0 }
         if (retries >= 3) { error = "No se pudo reproducir este vídeo. Vuelve a abrirlo para reintentar"; return }
         retries++; lastRetry = now
+        Diag.log("${v.id} móvil: fallo al reproducir (${PlayerHolder.current()?.playerError?.errorCodeName ?: "?"}), reintento $retries")
         Repo.invalidate(v.id)
         PlayerHolder.loadedId = null
         viewModelScope.launch {
@@ -833,6 +835,8 @@ fun TopBar(onSearch: () -> Unit, onHome: () -> Unit, onMusic: () -> Unit = {}) {
     var menu by remember { mutableStateOf(false) }
     var screenDlg by remember { mutableStateOf(false) }
     if (screenDlg) ScreenDialog { screenDlg = false }
+    var diagDlg by remember { mutableStateOf(false) }
+    if (diagDlg) DiagDialog { diagDlg = false }
     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         // Tocar el logo: inicio. Mantenerlo pulsado: menú (versión y modo música)
         Row(Modifier.pointerInput(Unit) { detectTapGestures(onTap = { onHome() }, onLongPress = { menu = true }) },
@@ -864,6 +868,8 @@ fun TopBar(onSearch: () -> Unit, onHome: () -> Unit, onMusic: () -> Unit = {}) {
                     })
                 DropdownMenuItem(text = { Text(if (Screen.on) "Pantalla vinculada" else "Vincular pantalla (QR)") },
                     leadingIcon = { Icon(Icons.Default.QrCodeScanner, null) }, onClick = { menu = false; screenDlg = true })
+                DropdownMenuItem(text = { Text("Medir velocidad") }, leadingIcon = { Icon(Icons.Default.Speed, null) },
+                    onClick = { menu = false; diagDlg = true })
                 if (Diag.text.isNotBlank()) DropdownMenuItem(text = { Text(Diag.text, fontSize = 12.sp) }, enabled = false, onClick = {})
                 DropdownMenuItem(text = { Text("Todas las versiones") }, leadingIcon = { Icon(Icons.Default.History, null) },
                     onClick = {

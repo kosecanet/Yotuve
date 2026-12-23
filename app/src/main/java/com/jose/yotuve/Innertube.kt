@@ -194,6 +194,9 @@ object Innertube {
         return Direct(null, why + if (visit == null) " sin visita" else "")
     }
 
+    /** Para el medidor: un cliente concreto, sin contar aciertos ni fallos. */
+    suspend fun probe(who: String, v: Video): Pair<Streams?, String> = streamsWith(if (who == "visionos") vision else vr, v, 1080, visit())
+
     /** La visita, sin esperar más de 2,5 s a que se abra (sigue abriéndose para el siguiente vídeo). */
     private suspend fun visit(maxAge: Long? = null): YtVisit.Visit? {
         val job = App.instance.scope.async { if (maxAge != null) YtVisit.get(maxAge) else YtVisit.get() }

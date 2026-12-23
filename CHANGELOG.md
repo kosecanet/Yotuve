@@ -2,6 +2,13 @@
 
 La sección de arriba es la de la próxima versión: se usa como notas al publicar.
 
+## 23/12/2026 · Medidor de velocidad
+
+- «Medir velocidad» en el menú ⋮ del móvil y en Ajustes de la web: prueba cada paso por separado (conexión, enlaces
+  directos, yt-dlp, descarga) y enseña lo que tardaron los últimos vídeos, con un botón para copiar el resultado.
+  No incluye títulos ni enlaces, solo el identificador de los vídeos.
+- Si el enlace directo no llega en 0,9 s, yt-dlp empieza a la vez y se usa el primero que acabe.
+
 ## 22/12/2026 · Los vídeos cargan antes
 
 - Vuelven los enlaces directos: la app se presenta a YouTube con una «visita» anónima (lo mismo que hace yt-dlp, que

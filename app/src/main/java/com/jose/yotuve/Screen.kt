@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit
  */
 object Screen {
     /** Único puente con el que habla la app: un QR no puede llevarla a otro servidor. */
-    private const val SRV = "https://yotuve.canetloroig.info"
+    const val SRV = "https://yotuve.canetloroig.info"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val plain = "text/plain; charset=utf-8".toMediaType()
     private val http by lazy {

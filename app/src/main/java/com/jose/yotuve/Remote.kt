@@ -131,12 +131,14 @@ object Remote {
             val v = video(a)
             History.add(v)
             main { onRemotePlay?.invoke(); if (Music.active) Music.stop(); PlayerHolder.current()?.pause() }
+            val from = System.currentTimeMillis()
             val retry = a.optInt("retry")   // la web pide otros enlaces: YouTube le ha rechazado los de antes
             val st = try { if (retry > 0) Repo.webStreams(v, retry) else Repo.fastStreams(v) } catch (e: CancellationException) { throw e }
                 catch (e: Throwable) { Repo.invalidate(v.id); throw e }
             Screen.playVideo(v, st, if (a.has("pos")) (a.optDouble("pos", 0.0) * 1000).toLong().coerceAtLeast(0) else Positions.get(v.id))
-            JSONObject().put("ok", true).put("how", Diag.links)
+            JSONObject().put("ok", true).put("how", Diag.links).also { Diag.log("${v.id} web: enviado a los ${fmtSec(System.currentTimeMillis() - from)}") }
         }
+        "diag" -> JSONObject().put("x", Diag.measure().take(9000))
         // El ratón (o el mando) está sobre un vídeo: se van pidiendo los enlaces. Con «now» ya se ha pulsado
         "warm" -> {
             val v = video(a)

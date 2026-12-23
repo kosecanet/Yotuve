@@ -196,7 +196,7 @@
     if (!playing) {
       YV.clock = { id: id, t0: Date.now(), how: '' };
       const fail = (m) => { if (t === token && !(YV.cur && YV.cur.id === id)) stage.replaceChildren(h('div', { class: 'stage-ph' }, errBox('No se pudo reproducir: ' + m, () => render()))); };
-      const say = () => { const x = stage.querySelector('.loading div:last-child'); if (x) x.textContent = 'El móvil está preparando el vídeo…'; };
+      const say = () => { if (YV.clock && YV.clock.id === id) YV.clock.ack = Date.now(); const x = stage.querySelector('.loading div:last-child'); if (x) x.textContent = 'El móvil está preparando el vídeo…'; };
       YV.rpc('play', c, 90000, say).then((r) => { if (r && r.how && YV.clock && YV.clock.id === id) { YV.clock.how = r.how; YV.clock.links = Date.now(); } setTimeout(() => fail('los enlaces no han llegado.'), 12000); }).catch((e) => fail(e.message));
     }
     YV.rpc('video', c, 60000).then((d) => {
@@ -258,6 +258,34 @@
   }
 
   // ---------- Ajustes
+  // Prueba de velocidad: la hace el móvil paso a paso; aquí se añade lo que se ha medido en esta pantalla
+  let report = '';
+  function speed() {
+    const box = h('div', { class: 'diag' });
+    const copy = (pre) => {
+      const ok = () => toast('Resultado copiado');
+      const old = () => { const r = document.createRange(); r.selectNodeContents(pre); const s = getSelection(); s.removeAllRanges(); s.addRange(r); try { if (document.execCommand('copy')) { ok(); return; } } catch (e) {} toast('Selecciónalo y cópialo a mano'); };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(report).then(ok, old); else old();
+    };
+    const show = () => {
+      const pre = h('pre', { text: report });
+      box.replaceChildren(h('div', { class: 'dbtn' }, h('button', { class: 'big', text: 'Copiar resultado', 'data-f': true, onclick: () => copy(pre) }), h('button', { text: 'Repetir', 'data-f': true, onclick: run })), pre);
+    };
+    const run = () => {
+      box.replaceChildren(spinner('Midiendo… tarda alrededor de medio minuto'));
+      const t0 = Date.now(); let ping = 0;
+      YV.rpc('ping', {}, 15000).then(() => { ping = Date.now() - t0; }).catch(() => {}).then(() => YV.rpc('diag', {}, 170000)).then((d) => d.x)
+        .catch((e) => /desconocido/.test(e.message) ? 'Actualiza yotuve en el móvil para medir también allí.' : 'El móvil no completó la prueba: ' + e.message)
+        .then((x) => {
+          report = x + '\n\nPantalla web (' + YV.kind + ', ' + navigator.userAgent.replace(/^.*?(Chrome|Firefox|Version)\//, '$1/').slice(0, 40) + ')\nida y vuelta al móvil: ' + (ping ? ping + ' ms' : 'sin respuesta') +
+            '\n' + (YV.loads.join('\n') || '(ningún vídeo abierto en esta visita)');
+          if (box.isConnected) show();
+        });
+    };
+    if (report) show(); else box.append(h('button', { text: 'Medir velocidad', 'data-f': true, onclick: run }));
+    return box;
+  }
+
   function vConfig() {
     const tog = (k, text, def) => {
       const b = h('button', { class: 'tg', role: 'switch', 'data-f': true }, h('span', { text: text }), h('i', { class: 'sw' }));
@@ -273,7 +301,7 @@
       h('p', { text: 'Pantalla vinculada con ' + (YV.phone || 'tu móvil') + ' (' + ({ tv: 'tele', desktop: 'ordenador', tablet: 'tablet', phone: 'móvil' }[YV.kind]) + ').' }),
       h('p', { class: 'cm', text: 'Todo lo que ves viene del móvil: debe estar encendido y con conexión; puede estar bloqueado. El historial y la lista de música se quedan en el móvil.' }),
       tog('autonext', 'Reproducir el siguiente al acabar', '1'), quality(),
-      YV.last ? h('p', { class: 'cm', text: 'Último vídeo: ' + YV.last }) : null,
+      YV.last ? h('p', { class: 'cm', text: 'Último vídeo: ' + YV.last }) : null, speed(),
       h('div', null, h('button', { class: 'danger', text: 'Desvincular esta pantalla', 'data-f': true, onclick: () => { if (confirm('¿Desvincular esta pantalla?')) YV.unlink(); } }))));
   }
 
