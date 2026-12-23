@@ -2,6 +2,12 @@
 
 La sección de arriba es la de la próxima versión: se usa como notas al publicar.
 
+## 23/12/2026 · Ayuda para Android Auto
+
+- Menú ⋮ → «Android Auto»: dice si el coche ya ha abierto yotuve como app de música y, si no, los pasos para que aparezca,
+  con un botón que lleva a los ajustes.
+- La tarjeta pequeña del coche es el control general del móvil. La app completa se abre desde los 9 puntos → yotuve.
+
 ## 23/12/2026 · Icono nuevo
 
 - Las barras de un ecualizador forman el triángulo de «play»: vídeo y música. Llena el círculo, así que se ve mejor en pequeño.

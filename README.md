@@ -19,6 +19,8 @@ Usa [yt-dlp](https://github.com/yt-dlp/yt-dlp) y ffmpeg (vía [youtubedl-android
   «Para ti», «Me gusta» y «Ambientes», la cola (se puede tocar cualquier canción), aleatorio, repetir, me gusta y búsqueda
   por voz. Como la app no viene de Google Play, hay que activar *Fuentes desconocidas* en los ajustes de desarrollador
   de Android Auto (tocar 10 veces «Versión e información de permisos» en sus ajustes; luego, menú ⋮).
+  Se abre desde los 9 puntos de la pantalla del coche → yotuve; en la app, menú ⋮ → «Android Auto» dice si el coche ya la ha
+  abierto y qué falta por activar.
   El vídeo en la pantalla del coche no es posible todavía para apps propias: Google lo abre para el coche aparcado
   este año (Android 17 o superior) solo a las apps que lo solicitan.
 - **DJ Opus**, en Música (también en la web y en el coche): cruza las canciones, las presenta con la voz del móvil y a veces cuenta

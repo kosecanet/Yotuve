@@ -16,6 +16,7 @@
     <queries>
         <!-- Para saber si el móvil está conectado a Android Auto -->
         <provider android:authorities="androidx.car.app.connection" />
+        <package android:name="com.google.android.projection.gearhead" />
         <!-- La voz de DJ Opus -->
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />

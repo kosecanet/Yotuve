@@ -279,6 +279,7 @@ object AutoLibrary {
 
         override fun onGetLibraryRoot(session: MediaLibrarySession, browser: MediaSession.ControllerInfo,
                                       params: LibraryParams?): ListenableFuture<LibraryResult<MediaItem>> {
+            if (browser.packageName == CarLink.AUTO) CarSeen.library()
             val look = Bundle(params?.extras ?: Bundle.EMPTY).apply {
                 putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE, GRID); putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_PLAYABLE, ROWS) }
             return done(LibraryResult.ofItem(tab(ROOT)!!, LibraryParams.Builder().setExtras(look).build()))

@@ -792,6 +792,8 @@ fun TopBar(onSearch: () -> Unit, onHome: () -> Unit, onMusic: () -> Unit = {}) {
     if (screenDlg) ScreenDialog { screenDlg = false }
     var diagDlg by remember { mutableStateOf(false) }
     if (diagDlg) DiagDialog { diagDlg = false }
+    var carDlg by remember { mutableStateOf(false) }
+    if (carDlg) CarDialog { carDlg = false }
     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         // Tocar el logo: inicio. Mantenerlo pulsado: menú (versión y modo música)
         Row(Modifier.pointerInput(Unit) { detectTapGestures(onTap = { onHome() }, onLongPress = { menu = true }) },
@@ -823,6 +825,8 @@ fun TopBar(onSearch: () -> Unit, onHome: () -> Unit, onMusic: () -> Unit = {}) {
                     })
                 DropdownMenuItem(text = { Text(if (Screen.on) "Pantalla vinculada" else "Vincular pantalla (QR)") },
                     leadingIcon = { Icon(Icons.Default.QrCodeScanner, null) }, onClick = { menu = false; screenDlg = true })
+                DropdownMenuItem(text = { Text("Android Auto") }, leadingIcon = { Icon(Icons.Default.DirectionsCar, null) },
+                    onClick = { menu = false; carDlg = true })
                 DropdownMenuItem(text = { Text("Medir velocidad") }, leadingIcon = { Icon(Icons.Default.Speed, null) },
                     onClick = { menu = false; diagDlg = true })
                 if (Diag.text.isNotBlank()) DropdownMenuItem(text = { Text(Diag.text, fontSize = 12.sp) }, enabled = false, onClick = {})

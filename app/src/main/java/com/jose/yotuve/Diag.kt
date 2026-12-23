@@ -87,7 +87,7 @@ object Diag {
         val pi = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0) }.getOrNull()
         o.append("yotuve ${pi?.versionName} · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} · ${SimpleDateFormat("dd/MM HH:mm", Locale.ROOT).format(Date())}\n")
         o.append("red: ${if (Repo.unmetered()) "wifi" else "datos"} · yt-dlp ${runCatching { YoutubeDL.getInstance().versionName(ctx) }.getOrNull() ?: "?"} (${if (YtdlpDir.unpackedRoot() != null) "carpeta" else "zip" + (YtdlpDir.problem?.let { ": $it" } ?: "")})")
-        o.append(" · listo=${App.ready} · directo=${if (Innertube.directResting) "en pausa" else "activo"} · pantalla web=${if (Screen.on) "sí" else "no"}\n\n")
+        o.append(" · listo=${App.ready} · directo=${if (Innertube.directResting) "en pausa" else "activo"} · pantalla web=${if (Screen.on) "sí" else "no"}\n${CarSeen.summary()}\n\n")
 
         val before = history()   // antes de la prueba, para no mezclar
         progress("Midiendo la conexión…")
