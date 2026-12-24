@@ -7,6 +7,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.ForwardingSimpleBasePlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -27,13 +28,22 @@ object PlayerHolder {
 }
 
 /**
+ * El reproductor real sigue diciendo «cargando» un instante después de pararse o de fallar un enlace. [ForwardingSimpleBasePlayer]
+ * no admite esa mezcla: lanza un error y la app se cierra. Parado o terminado, aquí nunca está cargando.
+ */
+@OptIn(UnstableApi::class)
+class CalmPlayer(p: Player) : ForwardingPlayer(p) {
+    override fun isLoading() = super.isLoading() && playbackState != Player.STATE_IDLE && playbackState != Player.STATE_ENDED
+}
+
+/**
  * Reproductor que ven el sistema y el coche (notificación, pantalla de bloqueo, volante, Android Auto).
  * El reproductor real solo tiene cargada una canción cada vez; aquí se presenta la lista entera de la app como
  * cola, así que en el coche se ve qué viene después y se puede tocar cualquiera. Todo lo que se pide desde fuera
  * (siguiente, elegir de la cola, aleatorio…) se pasa a [Music]. Con un vídeo, se comporta como el reproductor real.
  */
 @OptIn(UnstableApi::class)
-class CarPlayer(private val p: ExoPlayer) : ForwardingSimpleBasePlayer(p) {
+class CarPlayer(private val p: ExoPlayer) : ForwardingSimpleBasePlayer(CalmPlayer(p)) {
     private var shown: List<Track>? = null
     private var list: List<MediaItemData> = emptyList()
     private var live: List<MediaItemData> = emptyList(); private var liveKey: List<Any?> = emptyList()
@@ -45,8 +55,16 @@ class CarPlayer(private val p: ExoPlayer) : ForwardingSimpleBasePlayer(p) {
 
     fun changed() = invalidateState()
 
+    private var last: State? = null
+
+    /** Lo que se enseña fuera nunca debe cerrar la app: ante una mezcla de datos no admitida, sigue lo último bueno. */
     override fun getState(): State {
-        val s = super.getState()
+        val s = try { super.getState() } catch (e: RuntimeException) {
+            Diag.log("coche: ${e.message?.take(80)}"); return last ?: State.Builder().setAvailableCommands(p.availableCommands).build() }
+        return shape(s).also { last = it }
+    }
+
+    private fun shape(s: State): State {
         if (!music) return s
         return try { musicState(s) } catch (e: Exception) { Diag.log("coche: ${e.message?.take(80)}"); s }
     }
