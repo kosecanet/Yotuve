@@ -2,6 +2,11 @@
 
 La sección de arriba es la de la próxima versión: se usa como notas al publicar.
 
+## 24/12/2026 · Arreglado un cierre al abrir vídeos
+
+- La app se cerraba si un vídeo o una canción se paraba o se cambiaba por otro mientras aún se estaba cargando. Pasaba sobre
+  todo con los vídeos infantiles, que tardan más. Venía de la versión 257, con los cambios para el coche.
+
 ## 23/12/2026 · Ayuda para Android Auto
 
 - Menú ⋮ → «Android Auto»: dice si el coche ya ha abierto yotuve como app de música y, si no, los pasos para que aparezca,
