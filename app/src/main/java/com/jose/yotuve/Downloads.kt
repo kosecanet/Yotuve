@@ -232,7 +232,7 @@ object Downloads {
         for (n in 0..2) {
             stop(d.key)
             try {
-                val st = when (n) { 0 -> Repo.fastStreams(v); 1 -> Repo.directAgain(v); else -> Repo.fullStreams(v) } ?: continue
+                val st = when (n) { 0 -> Repo.whole(v, Repo.fastStreams(v)); 1 -> Repo.directAgain(v); else -> Repo.fullStreams(v) } ?: continue
                 val pick = DlPlan.pick(d.q, st, any = n == 2) ?: continue
                 return fetch(d, st, pick, dir)
             } catch (e: CancellationException) { throw e

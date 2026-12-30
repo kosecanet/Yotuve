@@ -32,7 +32,8 @@ object PlayerCache {
     /** [ua]: el mismo User-Agent con el que se pidieron los enlaces (YouTube lo comprueba). */
     private fun factory(ctx: Context, ua: String? = null): CacheDataSource.Factory {
         // Con el cliente común: imagen, sonido y saltos aprovechan conexiones ya abiertas (ver Http.preconnect)
-        val http = OkHttpDataSource.Factory(Http.media).setUserAgent(ua ?: CHROME_UA)
+        val net = OkHttpDataSource.Factory(Http.media)
+        val http = androidx.media3.datasource.DataSource.Factory { FreshDataSource(net.createDataSource(), ua ?: CHROME_UA, CHROME_UA) }
         return CacheDataSource.Factory()
             .setCache(cache(ctx))
             .setUpstreamDataSourceFactory(http)

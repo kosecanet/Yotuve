@@ -2,6 +2,14 @@
 
 La sección de arriba es la de la próxima versión: se usa como notas al publicar.
 
+## 30/12/2026 · Los vídeos ya no se paran al minuto
+
+- YouTube corta los vídeos al minuto a algunas «visitas» anónimas, por rachas. La app usa la misma visita durante horas:
+  si le tocaba una de esas, se paraban todos los vídeos. Ahora lo reconoce al pedir el enlace y cambia de visita.
+- Si aun así YouTube rechaza un enlace a mitad, se pide otro y el vídeo sigue por el mismo punto, sin pararse.
+- Sirve también para la música, los Shorts, las descargas y la pantalla web.
+- «Medir velocidad» dice si la visita está limitada y si el vídeo llegaría hasta el final.
+
 ## 24/12/2026 · Arreglado un cierre al abrir vídeos
 
 - La app se cerraba si un vídeo o una canción se paraba o se cambiaba por otro mientras aún se estaba cargando. Pasaba sobre

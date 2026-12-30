@@ -44,8 +44,16 @@ object YtVisit {
         }
     }
 
+    /** Una visita distinta de [bad]: YouTube corta los vídeos al minuto a algunas, y durante horas. */
+    suspend fun other(bad: Visit?): Visit? {
+        fun good() = current?.takeIf { it !== bad && it.age < MAX_AGE }
+        return good() ?: lock.withLock { good() ?: withContext(Dispatchers.IO) { runCatching { open() }.getOrNull() }?.also { current = it } }
+    }
+
     /** Al cambiar de red: YouTube la asocia a la conexión. */
     fun forget() { current = null }
+    /** Los enlaces pedidos con esta visita han fallado: no se usa más. */
+    fun forget(bad: Visit?) { if (bad != null && current === bad) current = null }
 
     private fun open(): Visit? {
         val req = Request.Builder().url("https://www.youtube.com/watch?v=jNQXAC9IVRw&bpctr=9999999999&has_verified=1")

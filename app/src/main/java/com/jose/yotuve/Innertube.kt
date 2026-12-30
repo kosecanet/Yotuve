@@ -155,7 +155,7 @@ object Innertube {
     /** Resultado de pedir los enlaces directamente: [st] null si no los dio, y entonces [why] dice por qué. */
     class Direct(val st: Streams?, val why: String = "", val client: String = "") {
         /** YouTube ha dicho que no a este vídeo (no es un fallo de red). */
-        val refused get() = st == null && why.startsWith("estado")
+        val refused get() = st == null && (why.startsWith("estado") || why.startsWith("no vale"))
     }
 
     // Si YouTube deja de aceptar las peticiones directas, se descansa un rato en vez de perder tiempo en cada vídeo
@@ -175,10 +175,10 @@ object Innertube {
      * Enlaces para reproducir pedidos directamente a YouTube (una petición HTTP, sin Python). null si no da
      * enlaces para ese vídeo (entonces se usa yt-dlp).
      */
-    suspend fun streams(v: Video, maxHeight: Int): Direct {
+    suspend fun streams(v: Video, maxHeight: Int, with: YtVisit.Visit? = null): Direct {
         if (directResting) return Direct(null, "estado en pausa")
         val t0 = System.currentTimeMillis()
-        val visit = visit()
+        val visit = with ?: visit()
         fun ok(st: Streams, who: String): Direct { synchronized(this) { refused = 0 }; return Direct(st, "", who) }
         val (st, why) = streamsWith(vision, v, maxHeight, visit)
         if (st != null) return ok(st, "visionos")
@@ -252,10 +252,10 @@ object Innertube {
             }
         if (videos.isNotEmpty() && audio != null)
             return@withContext Streams(videos.last().url, audio.getString("url"), v.title, videos, c.ua,
-                dash = runCatching { dashManifest(adaptive, maxHeight) }.getOrNull(), audios = audios) to ""
+                dash = runCatching { dashManifest(adaptive, maxHeight) }.getOrNull(), audios = audios, visit = visit) to ""
         // Solo calidad básica (vídeo+audio juntos, 360p): sirve para empezar ya; luego se sube de calidad
         val prog = list(sd.optJSONArray("formats")).maxByOrNull { it.optInt("height") } ?: return@withContext null to why
-        Streams(prog.getString("url"), null, v.title, emptyList(), c.ua) to ""
+        Streams(prog.getString("url"), null, v.title, emptyList(), c.ua, visit = visit) to ""
     }
 
     /**

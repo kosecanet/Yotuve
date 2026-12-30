@@ -62,7 +62,10 @@ object Diag {
     private fun check(st: Streams): String {
         val t = System.currentTimeMillis(); val (code, first, size) = get(st.videoFor(720), st.ua, "bytes=0-524287")
         val ms = (System.currentTimeMillis() - t).coerceAtLeast(1)
-        return "HTTP $code, primer dato $first ms, ${size / 1024} KB en $ms ms (${size * 8L / ms} kbit/s), calidades ${st.videos.joinToString("/") { it.height.toString() }.ifBlank { "única" }}${if (st.dash != null) ", DASH" else ""}"
+        // El último trozo del fichero: si lo rechaza, el vídeo se cortaría al minuto
+        val url = st.audio ?: st.video; val len = Regex("[?&]clen=(\\d+)").find(url)?.groupValues?.get(1)?.toLongOrNull()
+        val end = len?.let { val c = get(url, st.ua, "bytes=${it - 1}-${it - 1}").first; if (c == 206) ", entero" else ", SE CORTA (HTTP $c al final)" } ?: ""
+        return "HTTP $code$end${if (st.limited) ", visita limitada" else ""}, primer dato $first ms, ${size / 1024} KB en $ms ms (${size * 8L / ms} kbit/s), calidades ${st.videos.joinToString("/") { it.height.toString() }.ifBlank { "única" }}${if (st.dash != null) ", DASH" else ""}"
     }
 
     /** Lo que tarda el reproductor de verdad, sin sonido ni imagen en pantalla, desde que tiene el enlace. */
@@ -94,6 +97,8 @@ object Diag {
         for (i in 1..2) step(o, "YouTube, ida y vuelta $i", 8000) { "HTTP ${get("https://www.youtube.com/generate_204").first}" }
         if (Screen.on) step(o, "Puente", 8000) { "HTTP ${get(Screen.SRV + "/").first}" }
         progress("Abriendo la visita…")
+        step(o, "Visita en uso", 9000) { Innertube.probe("visionos", Video("jNQXAC9IVRw", "", "", null, null, "")).let { (s, why) ->
+            if (s == null) why else if (s.limited) "LIMITADA al primer minuto" else "normal" } }
         step(o, "Visita nueva", 12_000) { YtVisit.get(0)?.describe() ?: "no se pudo abrir" }
 
         val list = (FeedCache.load().take(3).ifEmpty { History.list().take(3) }).ifEmpty { listOf(Video("jNQXAC9IVRw", "", "", null, null, "")) }

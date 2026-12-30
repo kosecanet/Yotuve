@@ -534,6 +534,8 @@ class MainVM : ViewModel() {
         if (retries >= 3) { error = "No se pudo reproducir este vídeo. Vuelve a abrirlo para reintentar"; return }
         retries++; lastRetry = now
         Diag.log("${v.id} móvil: fallo al reproducir (${PlayerHolder.current()?.playerError?.errorCodeName ?: "?"}), reintento $retries")
+        if (PlayerHolder.current()?.playerError?.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)
+            YtVisit.forget(Links.streams(v.id)?.visit)   // con la misma visita volvería a fallar
         Repo.invalidate(v.id)
         PlayerHolder.loadedId = null
         viewModelScope.launch {

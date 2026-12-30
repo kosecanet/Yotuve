@@ -52,7 +52,11 @@ data class AFormat(val ext: String, val kbps: Int, val url: String)
 data class Streams(val video: String, val audio: String?, val title: String, val videos: List<VFormat> = emptyList(),
                    val ua: String? = null /* User-Agent con el que se pidieron (enlaces directos) */,
                    val dash: String? = null /* manifiesto con TODAS las calidades: el reproductor elige y sube solo */,
-                   val audios: List<AFormat> = emptyList() /* para descargar eligiendo calidad */) {
+                   val audios: List<AFormat> = emptyList() /* para descargar eligiendo calidad */,
+                   val visit: YtVisit.Visit? = null /* visita con la que se pidieron (enlaces directos) */) {
+    /** YouTube solo va a dar el primer minuto con estos enlaces. */
+    val limited get() = LinkInfo.limited(audio ?: video) || LinkInfo.limited(video)
+
     /** El formato más pequeño que cubra [target] píxeles de alto (o el mayor si ninguno llega). */
     fun videoFor(target: Int): String {
         if (videos.isEmpty() || audio == null) return video
@@ -390,10 +394,53 @@ object Repo {
 
     /**
      * SOLO los enlaces para reproducir, lo más rápido posible (lo primero que se necesita):
-     * 1) petición directa a YouTube por HTTP (cliente android_vr, sin Python): ~0,5 s
+     * 1) petición directa a YouTube por HTTP (cliente visionos, sin Python): ~0,5 s
      * 2) si falla, yt-dlp en modo rápido; 3) si falla, yt-dlp completo (y otros clientes).
      */
     suspend fun fastStreams(v: Video, maxHeight: Int = 1080): Streams {
+        val st = anyStreams(v, maxHeight)
+        return if (Screen.on) whole(v, st) else st   // la web lee el enlace por su cuenta: no puede cambiarlo a mitad
+    }
+
+    /**
+     * Para quien no pasa por el reproductor de la app (la web, las descargas): enlaces que den el vídeo entero. El
+     * reproductor no los necesita: empieza ya con los que haya y [Links] se los cambia sobre la marcha.
+     */
+    suspend fun whole(v: Video, st: Streams): Streams {
+        fun good() = Links.streams(v.id)?.takeIf { !it.limited }
+        if (!st.limited) return st
+        good()?.let { return it }
+        kotlinx.coroutines.withTimeoutOrNull(25_000) { Links.renew(v.id, true) }
+        return good() ?: st
+    }
+
+    /** Guarda los enlaces y, si solo valen para el primer minuto, va pidiendo otros mientras empieza el vídeo. */
+    private fun remember(v: Video, st: Streams, deep: Boolean = true) {
+        synchronized(streamsCache) { streamsCache[v.id] = System.currentTimeMillis() to st }
+        Links.put(v, st)
+        if (st.limited) Links.heal(v.id, deep)
+    }
+
+    /**
+     * Enlaces nuevos para un vídeo cuyos enlaces ha rechazado (o va a rechazar) YouTube: los mismos pedidos como otra
+     * visita y, si no, con yt-dlp. [n]: qué intento es; [deep]: false si es solo por adelantar (nunca yt-dlp).
+     */
+    suspend fun renewed(v: Video, old: Streams, n: Int, deep: Boolean): Streams? = withContext(Dispatchers.IO) {
+        var st: Streams? = null; var bad = old.visit
+        if (n == 1 || old.limited) for (i in 1..3) {
+            val visit = YtVisit.other(bad)?.takeIf { it !== bad } ?: break
+            val got = Innertube.streams(v, 1080, visit).st ?: break
+            if (!got.limited) { st = got; break }
+            bad = visit
+        }
+        if (st == null && deep) st = runCatching { fullStreams(v) }.getOrNull()?.takeIf { !it.limited }
+        st?.also { s ->
+            synchronized(streamsCache) { streamsCache[v.id] = System.currentTimeMillis() to s }
+            synchronized(fromDirect) { if (s.visit != null) fromDirect += v.id else fromDirect -= v.id }
+        }
+    }
+
+    private suspend fun anyStreams(v: Video, maxHeight: Int): Streams {
         val job = synchronized(inFlight) {
             inFlight[v.id]?.takeIf { it.isActive } ?: App.instance.scope.async { findStreams(v, maxHeight) }.also { inFlight[v.id] = it }
         }
@@ -404,7 +451,11 @@ object Repo {
     private suspend fun findStreams(v: Video, maxHeight: Int): Streams = withContext(Dispatchers.IO) {
         val t0 = System.currentTimeMillis()
         synchronized(streamsCache) { streamsCache[v.id] }?.let { (t, st) ->
-            if (System.currentTimeMillis() - t < 3 * 3600_000L) { Diag.links = "enlaces: ya listos"; return@withContext st }
+            if (System.currentTimeMillis() - t < 3 * 3600_000L) {
+                Diag.links = "enlaces: ya listos"
+                if (st.limited) Links.heal(v.id, true)
+                return@withContext st
+            }
         }
         synchronized(infoCache) { infoCache[v.id] }?.let { (t, r) ->
             if (System.currentTimeMillis() - t < 3 * 3600_000L) { Diag.links = "enlaces: ya listos"; return@withContext r.first }
@@ -431,8 +482,9 @@ object Repo {
         val direct = d?.st?.takeIf { it === st }
         how = if (direct != null) "directo ${d?.client} ${since(t0)}"
             else "directo " + (d?.let { "falló (${it.why.ifBlank { "?" }})" } ?: "no llegó a tiempo") + how + ", total ${since(t0)}"
-        synchronized(streamsCache) { streamsCache[v.id] = System.currentTimeMillis() to st }
+        if (st.limited) how += " (solo el primer minuto: se piden otros)"
         synchronized(fromDirect) { if (direct != null) fromDirect += v.id else fromDirect -= v.id }
+        remember(v, st)
         Diag.links = "enlaces: $how"; Diag.log("${v.id} enlaces: $how")
         st
     }
@@ -440,7 +492,7 @@ object Repo {
     /** Si YouTube ha rechazado la petición directa, el modo rápido (mismo tipo de cliente) fallaría igual: se salta. */
     private suspend fun viaYtdlp(v: Video, maxHeight: Int, refused: Boolean, kids: Boolean = false): Streams {
         waitReady()
-        val fast = if (refused) null else try { extract(v, maxHeight, fast = true) }
+        val fast = if (refused) null else try { extract(v, maxHeight, fast = true).takeIf { !it.first.limited } }
             catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
         // Infantil: se le dice ya qué cliente vale, en vez de que lo descubra tras fallar con los demás
         return (fast ?: extract(v, maxHeight, fast = false, clients = if (kids) "ios_producer,visionos" else null)).first
@@ -460,8 +512,8 @@ object Repo {
         if (synchronized(noDirect) { v.id in noDirect } || Innertube.directResting) return@withContext
         if (synchronized(inFlight) { inFlight[v.id]?.isActive == true }) return@withContext
         val st = runCatching { Innertube.streams(v, 1080).st }.getOrNull() ?: return@withContext
-        synchronized(streamsCache) { streamsCache[v.id] = System.currentTimeMillis() to st }
         synchronized(fromDirect) { fromDirect += v.id }
+        remember(v, st, deep = false)
         Http.preconnect(st.video)
     }
 
@@ -477,8 +529,7 @@ object Repo {
     /**
      * Enlaces para reproducir + datos del vídeo, lo más rápido posible:
      * - En paralelo, los datos (descripción, fecha, canal…) se piden directamente a YouTube por HTTP (sin Python).
-     * - Los enlaces se sacan con yt-dlp en modo RÁPIDO: un solo cliente (android_vr) y sin descargar la página
-     *   web ni manifiestos. Si falla, se hace la extracción completa normal (y, si hace falta, otros clientes).
+     * - Los enlaces se sacan con yt-dlp en modo RÁPIDO: un solo cliente (visionos) y sin manifiestos. Si falla, se hace la extracción completa normal (y, si hace falta, otros clientes).
      * Se guarda en memoria 3 h (los enlaces de YouTube caducan a las ~6 h): reabrir un vídeo es instantáneo.
      */
     suspend fun info(v: Video, maxHeight: Int = 1080): Pair<Streams, Details> = withContext(Dispatchers.IO) {
@@ -503,7 +554,7 @@ object Repo {
         val st = runCatching { extract(v, maxHeight, fast = false).first }.getOrNull() ?: return@withContext null
         if (st.audio == null) return@withContext null
         synchronized(infoCache) { infoCache[v.id]?.let { (t, r) -> infoCache[v.id] = t to (st to r.second) } }
-        synchronized(streamsCache) { streamsCache[v.id] = System.currentTimeMillis() to st }
+        remember(v, st)
         st
     }
 
@@ -529,7 +580,7 @@ object Repo {
                 "bv*[height<=$maxHeight][vcodec^=avc1]+ba/b[height<=$maxHeight]/b"))
             addOption("--no-playlist")
         }
-        val yt = if (fast) "player_client=android_vr;player_skip=webpage,configs;skip=translated_subs,hls,dash"
+        val yt = if (fast) "player_client=visionos;skip=translated_subs,hls,dash"
             else (clients?.let { "player_client=$it;" } ?: "") + "skip=translated_subs,hls,dash"   // solo usamos los enlaces https: sin descargar los manifiestos HLS/DASH
         val j = JSONObject(exec(req, yt = yt, timeoutMs = if (fast) 25_000 else 45_000).out)
         val rf = j.optJSONArray("requested_formats")
@@ -564,7 +615,7 @@ object Repo {
         invalidate(v.id); skipDirectFor(v.id)
         waitReady()
         val st = extract(v, 720, fast = false, fmt = "ba[ext=m4a][protocol^=http]/ba[protocol^=http]/b[protocol^=http]/ba/b").first
-        synchronized(streamsCache) { streamsCache[v.id] = System.currentTimeMillis() to st }
+        remember(v, st)
         st
     }
 
@@ -613,7 +664,7 @@ object Repo {
     }
 
     /** Para descargar: enlaces directos pedidos de nuevo, sin usar los guardados. null si YouTube no los da. */
-    suspend fun directAgain(v: Video): Streams? = withContext(Dispatchers.IO) { Innertube.streams(v, 1080).st }
+    suspend fun directAgain(v: Video): Streams? = withContext(Dispatchers.IO) { Innertube.streams(v, 1080).st?.takeIf { !it.limited } }
 
     /** Para descargar, si los directos no valen: extracción completa con yt-dlp (con sus reintentos). */
     suspend fun fullStreams(v: Video): Streams = withContext(Dispatchers.IO) { waitReady(); extract(v, 1080, fast = false).first }
