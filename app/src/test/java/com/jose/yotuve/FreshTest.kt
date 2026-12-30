@@ -11,7 +11,8 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.cache.*
 import androidx.media3.datasource.okhttp.OkHttpDataSource
-import com.sun.net.httpserver.HttpServer
+import okhttp3.mockwebserver.*
+import okio.Buffer
 import kotlinx.coroutines.delay
 import org.junit.*
 import org.junit.Assert.*
@@ -20,7 +21,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
-import java.net.InetSocketAddress
 import java.util.concurrent.*
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
@@ -31,25 +31,23 @@ import kotlin.concurrent.thread
 @Config(sdk = [33], application = Application::class, manifest = Config.NONE)
 class FreshTest {
     private val v = ByteArray(3_000_000) { (it * 31 + it / 251).toByte() }; private val a = ByteArray(700_000) { (it * 17 + it / 97).toByte() }
-    private lateinit var srv: HttpServer; private var port = 0
+    private lateinit var srv: MockWebServer; private var port = 0
     private val refused = AtomicInteger(); private val uas = ConcurrentHashMap.newKeySet<String>(); private val asked = AtomicInteger()
     private val old = Links.source
 
     @Before fun up() {
-        srv = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0); port = srv.address.port; srv.executor = Executors.newCachedThreadPool()
-        srv.createContext("/videoplayback") { x ->
-            val q = x.requestURI.query; val data = if ("itag=137" in q) v else a
-            val r = Regex("bytes=(\\d+)-(\\d*)").find(x.requestHeaders.getFirst("Range") ?: "bytes=0-")!!
+        srv = MockWebServer()
+        srv.dispatcher = object : Dispatcher() { override fun dispatch(request: RecordedRequest): MockResponse {
+            val q = request.requestUrl!!.query!!; val data = if ("itag=137" in q) v else a
+            val r = Regex("bytes=(\\d+)-(\\d*)").find(request.getHeader("Range") ?: "bytes=0-")!!
             val from = r.groupValues[1].toInt(); val to = r.groupValues[2].toIntOrNull()?.coerceAtMost(data.size - 1) ?: (data.size - 1)
-            x.requestHeaders["User-Agent"].orEmpty().let { uas += it.joinToString("|") }
-            val bad = "gen=dead" in q || ("52227522" in q && to > data.size / 3)
-            if (bad) { refused.incrementAndGet(); x.sendResponseHeaders(403, -1) }
-            else { x.responseHeaders.add("Content-Range", "bytes $from-$to/${data.size}"); x.sendResponseHeaders(206, (to - from + 1).toLong()); runCatching { x.responseBody.use { it.write(data, from, to - from + 1) } } }
-            x.close()
-        }
-        srv.start()
+            uas += request.headers.values("User-Agent").joinToString("|")
+            if ("gen=dead" in q || ("52227522" in q && to > data.size / 3)) { refused.incrementAndGet(); return MockResponse().setResponseCode(403) }
+            return MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes $from-$to/${data.size}").setBody(Buffer().write(data, from, to - from + 1))
+        } }
+        srv.start(java.net.InetAddress.getByName("127.0.0.1"), 0); port = srv.port
     }
-    @After fun down() { srv.stop(0); Links.source = old }
+    @After fun down() { srv.shutdown(); Links.source = old }
 
     private fun url(itag: Int, fexp: String, gen: String) = "http://127.0.0.1:$port/videoplayback?itag=$itag&clen=${if (itag == 137) v.size else a.size}&dur=${itag}.5&c=VISIONOS&fexp=$fexp&gen=$gen"
     private fun st(fexp: String, gen: String, ua: String? = "vision") = Streams(url(137, fexp, gen), url(140, fexp, gen), "t", listOf(VFormat(1080, url(137, fexp, gen))), ua)
